@@ -97,6 +97,8 @@ public static partial class LrcParser
         var result = new List<LyricLine>();
         if (string.IsNullOrWhiteSpace(lrc))
             return result;
+        // Some uploads (seen on LRCLIB) glue lines together with a literal "\n" escape.
+        lrc = lrc.Replace("\\n", "\n");
 
         // The tag applies to the entire file regardless of its position; the last tag wins.
         long offsetMs = 0;

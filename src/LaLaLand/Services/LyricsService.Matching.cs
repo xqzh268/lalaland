@@ -34,7 +34,11 @@ public sealed partial class LyricsService
     private static string ArtistIdentity(string artist)
     {
         var normalized = Normalize(artist);
-        return normalized is "jaychou" or "周杰伦" ? "周杰伦" : normalized;
+        if (normalized is "jaychou") return "周杰伦";
+        // Chinese artists often carry a Latin stage name in one source only ("G.E.M.邓紫棋" vs "邓紫棋"):
+        // a name mixing Han characters with Latin letters is identified by its Han part.
+        var han = string.Concat(normalized.Where(c => c is >= '㐀' and <= '鿿'));
+        return han.Length >= 2 && han.Length < normalized.Length && normalized.Any(char.IsAsciiLetter) ? han : normalized;
     }
 
     [GeneratedRegex(@"[（(\[【]([^）)\]】]+)[）)\]】]")]

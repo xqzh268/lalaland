@@ -11,7 +11,7 @@ public sealed partial class LyricsService
 {
     private readonly HttpClient _http;
     private readonly string _cacheDir;
-    private const int CacheVersion = 4;
+    private const int CacheVersion = 5;
     private sealed record CacheEntry(string Source, string? Lrc, string? Translation, string? Yrc,
         double Score, string Title, string Artist, double Duration, string Id, int Version = CacheVersion);
     private sealed record Candidate(string Source, string? Lrc, string? Translation, string? Yrc,

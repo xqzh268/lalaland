@@ -31,7 +31,10 @@ public sealed partial class MediaService : IDisposable
     private TimeSpan _timelinePosition;
     private long _timelineStamp;
     private double _playbackRate = 1.0;
-    private TimeSpan _lastReported = TimeSpan.MinValue;
+    // Feasible range of (true position - wall time) implied by the timeline reports so far; see UpdateTimeline.
+    private static readonly long s_epoch = Stopwatch.GetTimestamp();
+    private bool _bounded;
+    private TimeSpan _offsetLow, _offsetHigh;
 
     public TrackInfo? Track { get; private set; }
     public ArtworkData? Artwork { get; private set; }
@@ -149,7 +152,7 @@ public sealed partial class MediaService : IDisposable
         IsPlaying = false;
         Duration = TimeSpan.Zero;
         _timelinePosition = TimeSpan.Zero;
-        _lastReported = TimeSpan.MinValue;
+        _bounded = false;
         SetTrack(null);
         SetArtwork(null);
     }
@@ -330,6 +333,7 @@ public sealed partial class MediaService : IDisposable
             // Re-base the interpolation clock so the position does not jump when toggling.
             _timelinePosition = Position;
             _timelineStamp = Stopwatch.GetTimestamp();
+            _bounded = false;
             IsPlaying = playing;
             _playbackRate = rate > 0 ? rate : 1.0;
             PlaybackStateChanged?.Invoke();
@@ -369,30 +373,46 @@ public sealed partial class MediaService : IDisposable
 
             var reported = position - timeline.StartTime;
             var duration = timeline.EndTime - timeline.StartTime;
-            // Compare the raw value: the aged one differs by a few ms on every report.
-            bool stepped = timeline.Position != _lastReported;
-            _lastReported = timeline.Position;
 
-            // Players may report coarse positions — Apple Music sends whole seconds a few times per second. Taking
-            // each report literally drags the clock back and forth (lyrics flip between lines, the progress bar
-            // jitters). Instead the report bounds the true position: it lies in [reported, reported + 1 s), and
-            // right after the reported value changes it has only just crossed that second. Keep our smooth clock
-            // while it is inside the bounds; nudge it only when it falls outside. Big gaps are real seeks.
+            // Players may report coarse positions — Apple Music sends whole seconds about once per second, at a
+            // phase unrelated to the second boundary. Such a report only says the true position lay in
+            // [reported, reported + 1 s) at LastUpdatedTime. Intersect those ranges over successive reports
+            // (in "position minus wall time" space, which is constant while playing) and run the clock at the
+            // middle of what is left: it converges onto the true position instead of sticking to the floor,
+            // which made lyrics lag by a different fraction of a second on every song. Precise reports give a
+            // zero-width range and are followed literally. A contradiction means a seek or drift: start over.
+            long stamp = Stopwatch.GetTimestamp();
+            var wall = Stopwatch.GetElapsedTime(s_epoch, stamp) * _playbackRate;
+            bool coarse = IsPlaying && timeline.Position.Ticks % TimeSpan.TicksPerSecond == 0;
+            var low = reported - wall;
+            var high = low + (coarse ? TimeSpan.FromSeconds(1) : TimeSpan.Zero);
             var predicted = Position;
-            if (IsPlaying && duration == Duration && (reported - predicted).Duration() < TimeSpan.FromSeconds(2))
+            if (_bounded && IsPlaying && duration == Duration && (reported - predicted).Duration() < TimeSpan.FromSeconds(2))
             {
-                var upper = reported + TimeSpan.FromMilliseconds(stepped ? 350 : 1050);
-                var corrected = predicted < reported ? reported : predicted > upper ? upper : predicted;
-                if (corrected == predicted)
-                    return; // consistent with our clock: nothing to do, no event
-
-                _timelinePosition = corrected;
+                var nextLow = low > _offsetLow ? low : _offsetLow;
+                var nextHigh = high < _offsetHigh ? high : _offsetHigh;
+                if (nextLow > nextHigh)
+                {
+                    // Tiny overlaps are report timing noise; anything bigger is a real jump.
+                    if (nextLow - nextHigh < TimeSpan.FromMilliseconds(120))
+                        nextLow = nextHigh = (nextLow + nextHigh) / 2;
+                    else
+                        (nextLow, nextHigh) = (low, high);
+                }
+                (low, high) = (nextLow, nextHigh);
             }
-            else
-            {
-                _timelinePosition = reported;
-            }
+            _offsetLow = low;
+            _offsetHigh = high;
+            _bounded = IsPlaying;
             Duration = duration;
+
+            var estimate = (low + high) / 2 + wall;
+            if (IsPlaying && (estimate - predicted).Duration() < TimeSpan.FromMilliseconds(4))
+                return; // consistent with our clock: nothing to do, no event
+            _timelinePosition = estimate;
+            _timelineStamp = stamp;
+            TimelineChanged?.Invoke();
+            return;
         }
 
         _timelineStamp = Stopwatch.GetTimestamp();
@@ -594,6 +614,7 @@ public sealed partial class MediaService : IDisposable
             position = Duration;
 
         // Optimistic: move the UI right away; the next timeline update confirms or corrects it.
+        _bounded = false;
         _timelinePosition = position;
         _timelineStamp = Stopwatch.GetTimestamp();
         TimelineChanged?.Invoke();
