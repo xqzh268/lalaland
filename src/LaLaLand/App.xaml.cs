@@ -107,6 +107,8 @@ public partial class App : Application
         if (PanelAcceptanceDirectory is { } lyricTestDirectory)
             Lyrics = new LyricsService(cacheDirectory: Path.Combine(lyricTestDirectory, "lyrics"));
 #endif
+        SyncLyricsOptions();
+        Settings.Changed += SyncLyricsOptions;
         Volume = new VolumeService();
 
         _messageWindow = new MessageWindow();
@@ -120,6 +122,10 @@ public partial class App : Application
         _tray = new TrayIcon(_messageWindow) { MenuProvider = BuildTrayMenu };
         _tray.LeftClick += TogglePanelVisibility;
         Media.TrackChanged += UpdateTrayTooltip;
+        Media.WorkerFaultChanged += UpdateTrayTooltip;
+#if !DEBUG
+        StartupService.RepairIfStale();
+#endif
 
         _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, eventName);
         _activateWait = ThreadPool.RegisterWaitForSingleObject(_activateEvent,
@@ -138,6 +144,15 @@ public partial class App : Application
         Trimmer = new MemoryTrimmer(_dispatcher);
         Trimmer.Schedule(TimeSpan.FromSeconds(8));
         Log.Info("Started");
+        bool isAcceptance = false;
+#if DEBUG
+        isAcceptance = PanelAcceptanceDirectory is not null;
+#endif
+        if (!isAcceptance && Settings.IsFirstRun)
+        {
+            _tray.ShowBalloon("LaLaLand 已启动", "灵动岛会在无播放时自动隐藏，可随时在设置中调整位置、外观与播放源。");
+            _dispatcher.TryEnqueue(DispatcherQueuePriority.Low, OpenSettings);
+        }
 #if DEBUG
         if (PanelAcceptanceDirectory is not null)
         {
@@ -213,7 +228,29 @@ public partial class App : Application
             case HotkeyAction.ToggleMute:
                 _ = _island is { } muteIsland ? muteIsland.ToggleMuteAsync() : ToggleHiddenMuteAsync();
                 break;
+            case HotkeyAction.ToggleClickThrough:
+                Settings.Update(s => s.ClickThroughLocked = !s.ClickThroughLocked);
+                break;
+            case HotkeyAction.LyricOffsetAdvance:
+                _island?.NudgeCurrentSongOffset(200);
+                break;
+            case HotkeyAction.LyricOffsetDelay:
+                _island?.NudgeCurrentSongOffset(-200);
+                break;
         }
+    }
+
+    public static void ArmIslandDrag() => ((App)Current)._island?.ArmDragPositioning();
+
+    private void SyncLyricsOptions()
+    {
+        var s = Settings.Current;
+        Lyrics.Options = new LyricLookupOptions(
+            s.EnableNeteaseLyrics,
+            s.EnableQqMusicLyrics,
+            s.EnableLrclibLyrics,
+            s.EnableKugouLyrics,
+            s.LyricPreference);
     }
 
     private void TogglePanelVisibility() => Settings.Update(s => s.IsIslandVisible = !s.IsIslandVisible);
@@ -225,6 +262,8 @@ public partial class App : Application
             if (_island is null)
             {
                 _island = new IslandWindow(Settings, Media, Lyrics, AppleMusic, Volume);
+                _island.ContextMenuProvider = BuildIslandContextMenu;
+                _island.OpenSettingsRequested += OpenSettingsPage;
                 Log.Info("Panel enabled");
             }
         }
@@ -232,6 +271,8 @@ public partial class App : Application
         {
             // Destroy the window rather than keeping a hidden compositor, timers and audio capture alive.
             _island = null;
+            island.ContextMenuProvider = null;
+            island.OpenSettingsRequested -= OpenSettingsPage;
             island.Shutdown();
             Trimmer?.Schedule(TimeSpan.FromSeconds(1));
             Log.Info("Panel hidden: only hotkeys remain active");
@@ -258,6 +299,11 @@ public partial class App : Application
 
     private void UpdateTrayTooltip()
     {
+        if (Media.IsWorkerFaulted)
+        {
+            _tray.SetTooltip("LaLaLand\n媒体监听已断开（右键托盘重连）");
+            return;
+        }
         var track = Media.Track;
         _tray.SetTooltip(track is null ? "LaLaLand" : $"LaLaLand\n{track.Title} — {track.Artist}");
     }
@@ -272,9 +318,12 @@ public partial class App : Application
 
         return
         [
-            new(!s.IsIslandVisible ? "面板已隐藏（仅全局快捷键）" : track is null ? "未在播放" : $"♪  {track.Title} — {track.Artist}", Enabled: false),
+            s.IsIslandVisible && Media.IsWorkerFaulted
+                ? new("媒体监听已断开 — 点击重新连接", () => _ = Media.ReconnectWorkerAsync())
+                : new(!s.IsIslandVisible ? "面板已隐藏（仅全局快捷键）" : track is null ? "未在播放" : $"♪  {track.Title} — {track.Artist}", Enabled: false),
             TrayIcon.MenuItem.Separator,
             new("隐藏面板（仅保留快捷键）", TogglePanelVisibility, Checked: !s.IsIslandVisible),
+            new("锁定鼠标穿透（防误触）", () => Settings.Update(x => x.ClickThroughLocked = !x.ClickThroughLocked), Checked: s.ClickThroughLocked, Enabled: s.IsIslandVisible),
             new("展开歌词", () => _island?.ToggleLyricsPinned(), Checked: _island?.IsLyricsPinned == true, Enabled: s.IsIslandVisible && s.LyricsEnabled),
             new("位置", Children:
             [
@@ -298,6 +347,11 @@ public partial class App : Application
                 Radio("液态玻璃", IslandMaterial.LiquidGlass, s.Material, (x, v) => x.Material = v),
                 Radio("纯色", IslandMaterial.Solid, s.Material, (x, v) => x.Material = v),
                 Radio("封面流光", IslandMaterial.AlbumGlow, s.Material, (x, v) => x.Material = v),
+            ]),
+            new("外观主题", Children:
+            [
+                Radio("深色（默认）", IslandTheme.Dark, s.Theme, (x, v) => x.Theme = v),
+                Radio("浅色", IslandTheme.Light, s.Theme, (x, v) => x.Theme = v),
             ]),
             new("游戏中", Children:
             [
@@ -325,9 +379,74 @@ public partial class App : Application
         ];
     }
 
+    private IReadOnlyList<TrayIcon.MenuItem> BuildIslandContextMenu()
+    {
+        var s = Settings.Current;
+        var track = Media.Track;
+        var songTrack = track is not null && Media.Duration > TimeSpan.Zero ? track with { Duration = Media.Duration } : track;
+
+        TrayIcon.MenuItem Radio<T>(string text, T value, T current, Action<AppSettings, T> set) where T : struct, Enum =>
+            new(text, () => Settings.Update(x => set(x, value)), Checked: EqualityComparer<T>.Default.Equals(value, current), Radio: true);
+
+        return
+        [
+            Media.IsWorkerFaulted
+                ? new("媒体监听已断开 — 点击重连", () => _ = Media.ReconnectWorkerAsync())
+                : new(track is null ? "未在播放" : $"♪  {track.Title} — {track.Artist}", Enabled: false),
+            TrayIcon.MenuItem.Separator,
+            new("置顶面板", () => _island?.TogglePinnedFromMenu(), Checked: _island?.IsLyricsPinned == true),
+            new("展开 / 收起歌词", () => _island?.ToggleLyricsPinned(), Checked: _island?.IsLyricsPinned == true, Enabled: s.LyricsEnabled),
+            new("锁定鼠标穿透（防误触）", () => Settings.Update(x => x.ClickThroughLocked = !x.ClickThroughLocked), Checked: s.ClickThroughLocked),
+            new("拖动调整位置", () => _island?.ArmDragPositioning()),
+            TrayIcon.MenuItem.Separator,
+            new("本曲歌词", Enabled: songTrack is not null, Children:
+            [
+                new("提前 200 ms", () => _island?.NudgeCurrentSongOffset(200), Enabled: songTrack is not null),
+                new("延后 200 ms", () => _island?.NudgeCurrentSongOffset(-200), Enabled: songTrack is not null),
+                new("重置本曲校准", () => { if (songTrack is not null) Settings.Update(x => x.SongLyricCalibrations.Remove(LyricCalibration.Key(songTrack))); }, Enabled: songTrack is not null),
+                TrayIcon.MenuItem.Separator,
+                new("选择歌词候选 / 手动搜词…", () => OpenSettingsPage(4, "search"), Enabled: songTrack is not null),
+                new("重新搜索歌词", () => { if (songTrack is not null) Lyrics.Refresh(songTrack); }, Enabled: songTrack is not null && !Lyrics.HasLocalLyrics(songTrack)),
+                new("导入本地歌词…", () => OpenSettingsPage(4, "import"), Enabled: songTrack is not null),
+                new("打开歌词设置…", () => OpenSettingsPage(4)),
+            ]),
+            new("收起样式", Children:
+            [
+                Radio("封面 + 单行歌词", CollapsedStyle.CoverAndLyric, s.CollapsedStyle, (x, v) => x.CollapsedStyle = v),
+                Radio("纯单行歌词", CollapsedStyle.LyricOnly, s.CollapsedStyle, (x, v) => x.CollapsedStyle = v),
+                Radio("封面 + 播放控制", CollapsedStyle.CoverAndControls, s.CollapsedStyle, (x, v) => x.CollapsedStyle = v),
+            ]),
+            new("材质与主题", Children:
+            [
+                Radio("亚克力", IslandMaterial.Acrylic, s.Material, (x, v) => x.Material = v),
+                Radio("毛玻璃", IslandMaterial.Frosted, s.Material, (x, v) => x.Material = v),
+                Radio("液态玻璃", IslandMaterial.LiquidGlass, s.Material, (x, v) => x.Material = v),
+                Radio("纯色", IslandMaterial.Solid, s.Material, (x, v) => x.Material = v),
+                Radio("封面流光", IslandMaterial.AlbumGlow, s.Material, (x, v) => x.Material = v),
+                TrayIcon.MenuItem.Separator,
+                Radio("深色外观", IslandTheme.Dark, s.Theme, (x, v) => x.Theme = v),
+                Radio("浅色外观", IslandTheme.Light, s.Theme, (x, v) => x.Theme = v),
+            ]),
+            new("位置", Children:
+            [
+                Radio("顶部居中", IslandPosition.TopCenter, s.Position, (x, v) => x.Position = v),
+                Radio("左上", IslandPosition.TopLeft, s.Position, (x, v) => x.Position = v),
+                Radio("右上", IslandPosition.TopRight, s.Position, (x, v) => x.Position = v),
+                Radio("左下", IslandPosition.BottomLeft, s.Position, (x, v) => x.Position = v),
+                Radio("底部居中", IslandPosition.BottomCenter, s.Position, (x, v) => x.Position = v),
+                Radio("右下", IslandPosition.BottomRight, s.Position, (x, v) => x.Position = v),
+            ]),
+            TrayIcon.MenuItem.Separator,
+            new("隐藏面板（仅保留快捷键）", TogglePanelVisibility),
+            new("设置…", OpenSettings),
+        ];
+    }
+
     public void OpenSettings() => OpenSettings(about: false);
 
-    public void OpenSettings(bool about)
+    public void OpenSettings(bool about) => OpenSettingsPage(about ? 6 : 0, about ? "about" : null);
+
+    public void OpenSettingsPage(int pageIndex, string? action = null)
     {
         try
         {
@@ -338,7 +457,10 @@ public partial class App : Application
             }
             _settingsWindow.Activate();
             _settingsWindow.BringToFront();
-            if (about) _settingsWindow.ShowAbout();
+            if (action == "about")
+                _settingsWindow.ShowAbout();
+            else
+                _settingsWindow.ShowPage(pageIndex, action);
         }
         catch (Exception ex)
         {
@@ -357,6 +479,9 @@ public partial class App : Application
         _settingsWindow?.Close();
         Hotkeys.Dispose();
         Settings.Changed -= ApplyPanelVisibility;
+        Settings.Changed -= SyncLyricsOptions;
+        Media.TrackChanged -= UpdateTrayTooltip;
+        Media.WorkerFaultChanged -= UpdateTrayTooltip;
         _tray.Dispose();
         Media.Dispose();
         Settings.SaveNow();

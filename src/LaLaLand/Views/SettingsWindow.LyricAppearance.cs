@@ -11,6 +11,7 @@ namespace LaLaLand.Views;
 public sealed partial class SettingsWindow
 {
     private (string? Chinese, string? English)? _previewFonts;
+    private IReadOnlyList<string>? _allFonts;
 
     private void InitLyricAppearance()
     {
@@ -21,22 +22,45 @@ public sealed partial class SettingsWindow
     private void LoadLyricAppearance()
     {
         var s = _settings.Current;
-        var fonts = FontCatalog.GetFamilies();
-        LoadFonts(LyricChineseFontBox, s.LyricChineseFontFamily ?? s.LyricFontFamily, fonts);
-        LoadFonts(LyricEnglishFontBox, s.LyricEnglishFontFamily ?? s.LyricFontFamily, fonts);
+        _allFonts ??= FontCatalog.GetFamilies();
+        string filter = LyricFontFilterBox.Text;
+        LoadFonts(LyricChineseFontBox, s.LyricChineseFontFamily ?? s.LyricFontFamily, _allFonts, filter);
+        LoadFonts(LyricEnglishFontBox, s.LyricEnglishFontFamily ?? s.LyricFontFamily, _allFonts, filter);
+        LyricFontSizeSlider.Value = Math.Clamp(s.LyricFontSize, 12, 28);
+        LyricsHeightSlider.Value = Math.Clamp(s.LyricsPanelHeight, 160, 420);
         LyricColorPicker.Color = LyricColors.Parse(s.LyricFontColor);
         LyricGradientSlider.Value = s.LyricGradientStrength * 100;
         LyricTransparencySlider.Value = (1 - s.LyricOpacity) * 100;
         UpdateLyricPreview();
     }
 
-    private static void LoadFonts(ComboBox box, string current, IReadOnlyList<string> fonts)
+    private void OnLyricFontFilterChanged(object sender, TextChangedEventArgs e)
     {
+        if (_loading) return;
+        bool loading = _loading;
+        _loading = true;
+        try
+        {
+            var s = _settings.Current;
+            var fonts = _allFonts ??= FontCatalog.GetFamilies();
+            string filter = LyricFontFilterBox.Text;
+            LoadFonts(LyricChineseFontBox, s.LyricChineseFontFamily ?? s.LyricFontFamily, fonts, filter);
+            LoadFonts(LyricEnglishFontBox, s.LyricEnglishFontFamily ?? s.LyricFontFamily, fonts, filter);
+        }
+        finally { _loading = loading; }
+    }
+
+    private static void LoadFonts(ComboBox box, string current, IReadOnlyList<string> fonts, string filter = "")
+    {
+        string needle = filter.Trim();
         box.Items.Clear();
         box.Items.Add(new ComboBoxItem { Content = "系统默认", Tag = "" });
         int selected = 0;
         foreach (string family in fonts)
         {
+            bool matches = needle.Length == 0 || family.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
+                family.Equals(current, StringComparison.OrdinalIgnoreCase);
+            if (!matches) continue;
             if (family.Equals(current, StringComparison.OrdinalIgnoreCase)) selected = box.Items.Count;
             box.Items.Add(new ComboBoxItem
             {
@@ -56,7 +80,7 @@ public sealed partial class SettingsWindow
     private void OnLyricFontChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || sender is not ComboBox { SelectedItem: ComboBoxItem { Tag: string family } } box) return;
-        _settings.Update(s =>
+        MutateSettings(s =>
         {
             if (box == LyricChineseFontBox) s.LyricChineseFontFamily = family;
             else if (box == LyricEnglishFontBox) s.LyricEnglishFontFamily = family;
@@ -99,6 +123,9 @@ public sealed partial class SettingsWindow
             typography.Apply(LyricFontPreview, "烟花易冷 · Cheap Hotel");
             typography.Apply(LyricAsianPreview, "日本語の歌詞 · 한국어 가사");
         }
+        double previewMain = Math.Clamp(s.LyricFontSize, 12, 28);
+        LyricFontPreview.FontSize = previewMain;
+        LyricAsianPreview.FontSize = Math.Round(previewMain * 0.75, 1);
         var brush = LyricColors.Create(s.LyricColorMode, s.LyricFontColor, App.Media.Artwork, s.LyricGradientStrength, s.LyricOpacity);
         LyricFontPreview.Foreground = LyricAsianPreview.Foreground = brush;
         LyricColorSwatch.Background = new SolidColorBrush(LyricColors.Parse(s.LyricFontColor));

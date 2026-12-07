@@ -26,6 +26,7 @@ public sealed partial class IslandWindow
     private ImageBrush _discArt = null!;
     private Ellipse _discLabel = null!;
     private bool _vinylOn;
+    private float _vinylAy = -1f;
     private readonly Dictionary<FrameworkElement, Thickness> _cardMargins = new();
 
     private double DiscCenterY => FullHeight / 2;
@@ -99,10 +100,17 @@ public sealed partial class IslandWindow
         bool on = _state == IslandState.Full && _settings.Current.LyricFlowAroundCover;
         if (on == _vinylOn)
         {
+            if (on && Math.Abs(_vinylAy - _ay) > 0.01f)
+            {
+                _vinylAy = _ay;
+                ApplyCardInsets(true);
+                UpdateDiscObstacle();
+            }
             UpdateSpin();
             return;
         }
         _vinylOn = on;
+        _vinylAy = _ay;
 
         if (on)
         {
@@ -123,6 +131,7 @@ public sealed partial class IslandWindow
         Anim.Fade(NowPlayingCard, 1, 280, delayMs: 60);
 
         UpdateDiscObstacle();
+        UpdateTransportCapabilities();
         UpdateSpin();
     }
 
@@ -161,5 +170,18 @@ public sealed partial class IslandWindow
         double panelTop = _ay == 0f ? CardHeight : 0; // lyrics sit below the card when anchored at the top
         LyricFlow.SetObstacle(_vinylOn, DiscCenterX, DiscCenterY - panelTop, DiscRadius);
         LyricsView.SetMessageInset(_vinylOn ? DiscCenterX + DiscRadius + DiscFlowMargin : 0);
+    }
+
+    private void UpdateDiscPosition()
+    {
+        if (_disc is null)
+            return;
+        _disc.Margin = new Thickness(DiscCenterX - DiscRadius, DiscCenterY - DiscRadius, 0, 0);
+        if (_vinylOn)
+        {
+            _vinylAy = _ay;
+            ApplyCardInsets(true);
+            UpdateDiscObstacle();
+        }
     }
 }

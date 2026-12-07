@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using LaLaLand.Interop;
 using LaLaLand.Models;
 using LaLaLand.Services;
@@ -10,6 +11,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
+using Windows.Storage.Pickers;
 using Windows.System;
 using Windows.UI.Core;
 using WinRT.Interop;
@@ -26,6 +28,8 @@ public sealed partial class SettingsWindow : Window
     // True until Load() finishes: controls raise ValueChanged while InitializeComponent() creates them (e.g. a
     // Slider clamping 0 up to its Minimum), and those must never be written back as user changes.
     private bool _loading = true;
+    private bool _updatingSettings;
+    private bool _dialogOpen;
 
     public SettingsWindow(SettingsService settings, HotkeyService hotkeys, LyricsService lyrics)
     {
@@ -49,6 +53,7 @@ public sealed partial class SettingsWindow : Window
             Math.Min(size.Width, work.Width), Math.Min(size.Height, work.Height)));
 
         VersionText.Text = $"版本 {typeof(App).Assembly.GetName().Version?.ToString(3)} · 轻量、置顶的音乐灵动岛";
+        BuildSolidColorPresets();
         BuildHotkeyRows();
         Load();
         InitUpdates();
@@ -56,11 +61,11 @@ public sealed partial class SettingsWindow : Window
         InitLyricsManagement();
 
         _hotkeys.ConflictsChanged += UpdateHotkeyRows;
-        _settings.Changed += UpdatePanelVisibilityToggle;
+        _settings.Changed += OnExternalSettingsChanged;
         Closed += (_, _) =>
         {
             _hotkeys.ConflictsChanged -= UpdateHotkeyRows;
-            _settings.Changed -= UpdatePanelVisibilityToggle;
+            _settings.Changed -= OnExternalSettingsChanged;
             StopRecording();
         };
     }
@@ -102,13 +107,13 @@ public sealed partial class SettingsWindow : Window
         ExpandedWidthSlider.Value = s.ExpandedWidth;
         FitLyricsToggle.IsOn = s.FitCollapsedToLyrics;
         TwoLineToggle.IsOn = s.CollapsedTwoLineLyrics;
+        CollapsedShowTranslationToggle.IsOn = s.CollapsedShowTranslation;
         LoadLyricAppearance();
+        ThemeBox.SelectedIndex = (int)s.Theme;
         MaterialBox.SelectedIndex = (int)s.Material;
-        SolidColorBox.Items.Clear();
-        foreach (var (name, _) in SolidColors)
-            SolidColorBox.Items.Add(name);
-        int colorIndex = Array.FindIndex(SolidColors, c => c.Hex.Equals(s.SolidColor, StringComparison.OrdinalIgnoreCase));
-        SolidColorBox.SelectedIndex = colorIndex >= 0 ? colorIndex : 0;
+        var solidColor = Controls.LyricColors.Parse(s.SolidColor);
+        SolidColorPicker.Color = solidColor;
+        UpdateSolidColorUi(s.SolidColor);
         SolidColorCard.Visibility = s.Material == IslandMaterial.Solid ? Visibility.Visible : Visibility.Collapsed;
         CornerRadiusSlider.Value = s.CornerRadius;
         DimSlider.Value = Math.Round(s.BackdropDim * 100);
@@ -124,6 +129,7 @@ public sealed partial class SettingsWindow : Window
         ClickLyricsToggle.IsOn = s.ClickToShowLyrics;
         HideIdleToggle.IsOn = s.HideWhenIdle;
         HidePanelToggle.IsOn = !s.IsIslandVisible;
+        ClickThroughToggle.IsOn = s.ClickThroughLocked;
         TopmostToggle.IsOn = s.TopmostGuard;
         YieldFullscreenToggle.IsOn = s.YieldToExclusiveFullscreen;
         GamePresentationBox.SelectedIndex = (int)s.GamePresentation;
@@ -135,20 +141,164 @@ public sealed partial class SettingsWindow : Window
 
         LyricsToggle.IsOn = s.LyricsEnabled;
         TranslationToggle.IsOn = s.ShowTranslation;
+        RomajiToggle.IsOn = s.ShowRomaji;
+        NeteaseProviderBox.IsChecked = s.EnableNeteaseLyrics;
+        QqProviderBox.IsChecked = s.EnableQqMusicLyrics;
+        LrclibProviderBox.IsChecked = s.EnableLrclibLyrics;
+        KugouProviderBox.IsChecked = s.EnableKugouLyrics;
+        LyricPreferenceBox.SelectedIndex = (int)s.LyricPreference;
         LyricOffsetSlider.Value = s.LyricOffsetMs;
 
+        UpdateSliderLabels();
+        UpdateDependentStates();
         UpdateHotkeyRows();
         _loading = false;
     }
 
     // ---------------------------------------------------------------- handlers
 
-    private void UpdatePanelVisibilityToggle()
+    internal void MutateSettings(Action<AppSettings> mutate)
     {
+        _updatingSettings = true;
+        try { _settings.Update(mutate); }
+        finally { _updatingSettings = false; }
+        UpdateDependentStates();
+    }
+
+    private void OnExternalSettingsChanged()
+    {
+        if (_updatingSettings || _lyricsClosed)
+            return;
+        if (DispatcherQueue.HasThreadAccess)
+            SyncFromSettings();
+        else
+            DispatcherQueue.TryEnqueue(SyncFromSettings);
+    }
+
+    private void SyncFromSettings()
+    {
+        if (_lyricsClosed)
+            return;
         bool loading = _loading;
         _loading = true;
-        HidePanelToggle.IsOn = !_settings.Current.IsIslandVisible;
-        _loading = loading;
+        try
+        {
+            var s = _settings.Current;
+            PositionBox.SelectedIndex = s.Position switch
+            {
+                IslandPosition.TopLeft => 1,
+                IslandPosition.TopRight => 2,
+                IslandPosition.BottomLeft => 3,
+                IslandPosition.BottomCenter => 4,
+                IslandPosition.BottomRight => 5,
+                _ => 0,
+            };
+            var displays = DisplayArea.FindAll();
+            if (DisplayBox.Items.Count != displays.Count + 1)
+            {
+                DisplayBox.Items.Clear();
+                DisplayBox.Items.Add("主显示器");
+                for (int i = 0; i < displays.Count; i++)
+                    DisplayBox.Items.Add($"显示器 {i + 1}（{displays[i].OuterBounds.Width}×{displays[i].OuterBounds.Height}）");
+            }
+            DisplayBox.SelectedIndex = s.DisplayIndex >= 0 && s.DisplayIndex < displays.Count ? s.DisplayIndex + 1 : 0;
+            OffsetXBox.Value = s.OffsetX;
+            OffsetYBox.Value = s.OffsetY;
+            CollapsedStyleBox.SelectedIndex = (int)s.CollapsedStyle;
+            FitLyricsToggle.IsOn = s.FitCollapsedToLyrics;
+            TwoLineToggle.IsOn = s.CollapsedTwoLineLyrics;
+            CollapsedShowTranslationToggle.IsOn = s.CollapsedShowTranslation;
+            CollapsedWidthSlider.Value = s.CollapsedWidth;
+            ExpandedWidthSlider.Value = s.ExpandedWidth;
+            ScaleSlider.Value = Math.Round(s.Scale * 100);
+
+            MaterialBox.SelectedIndex = (int)s.Material;
+            ThemeBox.SelectedIndex = (int)s.Theme;
+            SolidColorPicker.Color = Controls.LyricColors.Parse(s.SolidColor);
+            UpdateSolidColorUi(s.SolidColor);
+            SolidColorCard.Visibility = s.Material == IslandMaterial.Solid ? Visibility.Visible : Visibility.Collapsed;
+            CornerRadiusSlider.Value = s.CornerRadius;
+            DimSlider.Value = Math.Round(s.BackdropDim * 100);
+            VisualizerToggle.IsOn = s.ShowVisualizer;
+            DropletToggle.IsOn = s.DropletEffect;
+            FlowToggle.IsOn = s.LyricFlowAroundCover;
+            SweepToggle.IsOn = s.WordSweep;
+
+            HidePanelToggle.IsOn = !s.IsIslandVisible;
+            ClickThroughToggle.IsOn = s.ClickThroughLocked;
+            HoverDelaySlider.Value = s.HoverExpandDelayMs;
+            CollapseDelaySlider.Value = s.CollapseDelayMs;
+            PeekToggle.IsOn = s.PeekOnTrackChange;
+            ClickLyricsToggle.IsOn = s.ClickToShowLyrics;
+            HideIdleToggle.IsOn = s.HideWhenIdle;
+            TopmostToggle.IsOn = s.TopmostGuard;
+            YieldFullscreenToggle.IsOn = s.YieldToExclusiveFullscreen;
+            GamePresentationBox.SelectedIndex = (int)s.GamePresentation;
+            StartupToggle.IsOn = StartupService.IsEnabled;
+
+            SourceBox.SelectedIndex = (int)s.Source;
+            VolumeStepSlider.Value = Math.Round(s.VolumeStep * 100);
+
+            LyricsToggle.IsOn = s.LyricsEnabled;
+            TranslationToggle.IsOn = s.ShowTranslation;
+            RomajiToggle.IsOn = s.ShowRomaji;
+            NeteaseProviderBox.IsChecked = s.EnableNeteaseLyrics;
+            QqProviderBox.IsChecked = s.EnableQqMusicLyrics;
+            LrclibProviderBox.IsChecked = s.EnableLrclibLyrics;
+            KugouProviderBox.IsChecked = s.EnableKugouLyrics;
+            LyricPreferenceBox.SelectedIndex = (int)s.LyricPreference;
+            LyricOffsetSlider.Value = s.LyricOffsetMs;
+            LyricFontSizeSlider.Value = Math.Clamp(s.LyricFontSize, 12, 28);
+            LyricsHeightSlider.Value = Math.Clamp(s.LyricsPanelHeight, 160, 420);
+            AutoUpdateToggle.IsOn = s.AutoCheckUpdates;
+
+            UpdateSliderLabels();
+            UpdateDependentStates();
+            UpdateLyricPreview();
+        }
+        finally
+        {
+            _loading = loading;
+        }
+    }
+
+    private void UpdateSliderLabels()
+    {
+        CollapsedWidthValue.Text = $"{CollapsedWidthSlider.Value:0} dp";
+        ExpandedWidthValue.Text = $"{ExpandedWidthSlider.Value:0} dp";
+        ScaleValue.Text = $"{ScaleSlider.Value:0}%";
+        CornerRadiusValue.Text = $"{CornerRadiusSlider.Value:0} px";
+        DimValue.Text = $"{DimSlider.Value:0}%";
+        HoverDelayValue.Text = $"{HoverDelaySlider.Value:0} ms";
+        CollapseDelayValue.Text = $"{CollapseDelaySlider.Value:0} ms";
+        VolumeStepValue.Text = $"{VolumeStepSlider.Value:0}%";
+        int offset = (int)Math.Round(LyricOffsetSlider.Value);
+        LyricOffsetValue.Text = $"{offset:+0;-0;0} ms";
+        ResetGlobalOffsetButton.IsEnabled = _settings.Current.LyricsEnabled && offset != 0;
+        LyricFontSizeValue.Text = $"{LyricFontSizeSlider.Value:0} pt";
+        LyricsHeightValue.Text = $"{LyricsHeightSlider.Value:0} dp";
+    }
+
+    private void UpdateDependentStates()
+    {
+        var s = _settings.Current;
+        bool hasCollapsedLyrics = s.CollapsedStyle != CollapsedStyle.CoverAndControls;
+        SetCardState(FitLyricsCard, FitLyricsToggle, hasCollapsedLyrics);
+        SetCardState(TwoLineCard, TwoLineToggle, hasCollapsedLyrics && s.FitCollapsedToLyrics);
+        SetCardState(CollapsedShowTranslationCard, CollapsedShowTranslationToggle, hasCollapsedLyrics && s.LyricsEnabled);
+        SetCardState(CollapsedWidthCard, CollapsedWidthSlider, hasCollapsedLyrics);
+        SetCardState(VisualizerCard, VisualizerToggle, s.CollapsedStyle == CollapsedStyle.CoverAndLyric);
+        SetCardState(DimCard, DimSlider, s.Material != IslandMaterial.Solid);
+        SetCardState(TranslationCard, TranslationToggle, s.LyricsEnabled);
+        SetCardState(RomajiCard, RomajiToggle, s.LyricsEnabled);
+        SetCardState(GlobalOffsetCard, LyricOffsetSlider, s.LyricsEnabled);
+        ResetGlobalOffsetButton.IsEnabled = s.LyricsEnabled && (int)Math.Round(LyricOffsetSlider.Value) != 0;
+
+        static void SetCardState(Border card, Control control, bool enabled)
+        {
+            control.IsEnabled = enabled;
+            card.Opacity = enabled ? 1 : 0.5;
+        }
     }
 
     private void OnPositionChanged(object sender, SelectionChangedEventArgs e)
@@ -164,30 +314,30 @@ public sealed partial class SettingsWindow : Window
             5 => IslandPosition.BottomRight,
             _ => IslandPosition.TopCenter,
         };
-        _settings.Update(s => s.Position = position);
+        MutateSettings(s => s.Position = position);
     }
 
     private void OnDisplayChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_loading && DisplayBox.SelectedIndex >= 0)
-            _settings.Update(s => s.DisplayIndex = DisplayBox.SelectedIndex - 1);
+            MutateSettings(s => s.DisplayIndex = DisplayBox.SelectedIndex - 1);
     }
 
     private void OnOffsetChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
     {
         if (_loading || double.IsNaN(args.NewValue))
             return;
-        _settings.Update(s =>
+        MutateSettings(s =>
         {
-            if (!double.IsNaN(OffsetXBox.Value)) s.OffsetX = OffsetXBox.Value;
-            if (!double.IsNaN(OffsetYBox.Value)) s.OffsetY = OffsetYBox.Value;
+            if (double.IsFinite(OffsetXBox.Value)) s.OffsetX = OffsetXBox.Value;
+            if (double.IsFinite(OffsetYBox.Value)) s.OffsetY = OffsetYBox.Value;
         });
     }
 
     private void OnCollapsedStyleChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_loading && CollapsedStyleBox.SelectedIndex >= 0)
-            _settings.Update(s => s.CollapsedStyle = (CollapsedStyle)CollapsedStyleBox.SelectedIndex);
+            MutateSettings(s => s.CollapsedStyle = (CollapsedStyle)CollapsedStyleBox.SelectedIndex);
     }
 
     private static readonly (string Name, string Hex)[] SolidColors =
@@ -200,19 +350,83 @@ public sealed partial class SettingsWindow : Window
         ("暮光紫", "#FF221634"),
     ];
 
+    private void BuildSolidColorPresets()
+    {
+        if (SolidColorPresets.Children.Count > 0)
+            return;
+        foreach (var (name, hex) in SolidColors)
+        {
+            var color = Controls.LyricColors.Parse(hex);
+            var button = new Button
+            {
+                Padding = new Thickness(3),
+                MinWidth = 0,
+                MinHeight = 0,
+                CornerRadius = new CornerRadius(6),
+                Content = new Border
+                {
+                    Width = 22,
+                    Height = 22,
+                    CornerRadius = new CornerRadius(4),
+                    Background = new SolidColorBrush(color),
+                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, 255, 255, 255)),
+                    BorderThickness = new Thickness(1),
+                },
+            };
+            ToolTipService.SetToolTip(button, name);
+            button.Click += (_, _) => SolidColorPicker.Color = color;
+            SolidColorPresets.Children.Add(button);
+        }
+    }
+
+    private void UpdateSolidColorUi(string hex)
+    {
+        var color = Controls.LyricColors.Parse(hex);
+        var shortHex = Controls.LyricColors.Hex(color);
+        var fullHex = $"#FF{shortHex[1..]}";
+        SolidColorSwatch.Background = new SolidColorBrush(color);
+        var preset = Array.Find(SolidColors, c => c.Hex.Equals(fullHex, StringComparison.OrdinalIgnoreCase));
+        SolidColorHex.Text = string.IsNullOrEmpty(preset.Name) ? shortHex : $"{preset.Name} · {shortHex}";
+    }
+
+    private void OnThemeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loading && ThemeBox.SelectedIndex >= 0)
+            MutateSettings(s => s.Theme = (IslandTheme)ThemeBox.SelectedIndex);
+    }
+
+    private void OnDragPositionClick(object sender, RoutedEventArgs e)
+    {
+        App.ArmIslandDrag();
+    }
+
     private void OnMaterialChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || MaterialBox.SelectedIndex < 0)
             return;
         var material = (IslandMaterial)MaterialBox.SelectedIndex;
         SolidColorCard.Visibility = material == IslandMaterial.Solid ? Visibility.Visible : Visibility.Collapsed;
-        _settings.Update(s => s.Material = material);
+        MutateSettings(s => s.Material = material);
     }
 
-    private void OnSolidColorChanged(object sender, SelectionChangedEventArgs e)
+    private void OnSolidColorChanged(ColorPicker sender, ColorChangedEventArgs args)
     {
-        if (!_loading && SolidColorBox.SelectedIndex >= 0)
-            _settings.Update(s => s.SolidColor = SolidColors[SolidColorBox.SelectedIndex].Hex);
+        if (_loading)
+            return;
+        var c = args.NewColor;
+        var hex = $"#FF{c.R:X2}{c.G:X2}{c.B:X2}";
+        MutateSettings(s => s.SolidColor = hex);
+        UpdateSolidColorUi(hex);
+    }
+
+    public void ShowPage(int pageIndex, string? action = null)
+    {
+        int idx = Math.Clamp(pageIndex, 0, Nav.MenuItems.Count - 1);
+        Nav.SelectedItem = Nav.MenuItems[idx];
+        if (idx == 4 && action == "import")
+            DispatcherQueue.TryEnqueue(() => OnImportLyricsClick(ImportLyricsButton, new RoutedEventArgs()));
+        else if (idx == 4 && action == "search")
+            DispatcherQueue.TryEnqueue(() => OnSearchLyricsClick(SearchLyricsButton, new RoutedEventArgs()));
     }
 
     private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -227,13 +441,31 @@ public sealed partial class SettingsWindow : Window
     private void OnGamePresentationChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_loading && GamePresentationBox.SelectedIndex >= 0)
-            _settings.Update(s => s.GamePresentation = (GamePresentation)GamePresentationBox.SelectedIndex);
+            MutateSettings(s => s.GamePresentation = (GamePresentation)GamePresentationBox.SelectedIndex);
     }
 
     private void OnSourceChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_loading && SourceBox.SelectedIndex >= 0)
-            _settings.Update(s => s.Source = (PlayerSource)SourceBox.SelectedIndex);
+            MutateSettings(s => s.Source = (PlayerSource)SourceBox.SelectedIndex);
+    }
+
+    private void OnLyricPreferenceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loading && LyricPreferenceBox.SelectedIndex >= 0)
+            MutateSettings(s => s.LyricPreference = (LyricPreference)LyricPreferenceBox.SelectedIndex);
+    }
+
+    private void OnLyricProviderChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        MutateSettings(s =>
+        {
+            s.EnableNeteaseLyrics = NeteaseProviderBox.IsChecked == true;
+            s.EnableQqMusicLyrics = QqProviderBox.IsChecked == true;
+            s.EnableLrclibLyrics = LrclibProviderBox.IsChecked == true;
+            s.EnableKugouLyrics = KugouProviderBox.IsChecked == true;
+        });
     }
 
     private void OnSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
@@ -241,7 +473,7 @@ public sealed partial class SettingsWindow : Window
         if (_loading)
             return;
         var slider = (Slider)sender;
-        _settings.Update(s =>
+        MutateSettings(s =>
         {
             if (slider == CollapsedWidthSlider) s.CollapsedWidth = e.NewValue;
             else if (slider == ExpandedWidthSlider) s.ExpandedWidth = e.NewValue;
@@ -252,7 +484,17 @@ public sealed partial class SettingsWindow : Window
             else if (slider == HoverDelaySlider) s.HoverExpandDelayMs = (int)e.NewValue;
             else if (slider == CollapseDelaySlider) s.CollapseDelayMs = (int)e.NewValue;
             else if (slider == LyricOffsetSlider) s.LyricOffsetMs = (int)e.NewValue;
+            else if (slider == LyricFontSizeSlider) s.LyricFontSize = Math.Clamp(e.NewValue, 12, 28);
+            else if (slider == LyricsHeightSlider) s.LyricsPanelHeight = Math.Clamp(e.NewValue, 160, 420);
         });
+        UpdateSliderLabels();
+        if (slider == LyricFontSizeSlider)
+            UpdateLyricPreview();
+    }
+
+    private void OnResetGlobalOffsetClick(object sender, RoutedEventArgs e)
+    {
+        LyricOffsetSlider.Value = 0;
     }
 
     private void OnToggleChanged(object sender, RoutedEventArgs e)
@@ -265,7 +507,7 @@ public sealed partial class SettingsWindow : Window
             StartupService.SetEnabled(StartupToggle.IsOn);
             return;
         }
-        _settings.Update(s =>
+        MutateSettings(s =>
         {
             if (toggle == VisualizerToggle) s.ShowVisualizer = VisualizerToggle.IsOn;
             else if (toggle == DropletToggle) s.DropletEffect = DropletToggle.IsOn;
@@ -276,13 +518,117 @@ public sealed partial class SettingsWindow : Window
             else if (toggle == HideIdleToggle) s.HideWhenIdle = HideIdleToggle.IsOn;
             else if (toggle == AutoUpdateToggle) s.AutoCheckUpdates = AutoUpdateToggle.IsOn;
             else if (toggle == HidePanelToggle) s.IsIslandVisible = !HidePanelToggle.IsOn;
+            else if (toggle == ClickThroughToggle) s.ClickThroughLocked = ClickThroughToggle.IsOn;
             else if (toggle == TopmostToggle) s.TopmostGuard = TopmostToggle.IsOn;
             else if (toggle == YieldFullscreenToggle) s.YieldToExclusiveFullscreen = YieldFullscreenToggle.IsOn;
             else if (toggle == FitLyricsToggle) s.FitCollapsedToLyrics = FitLyricsToggle.IsOn;
             else if (toggle == TwoLineToggle) s.CollapsedTwoLineLyrics = TwoLineToggle.IsOn;
+            else if (toggle == CollapsedShowTranslationToggle) s.CollapsedShowTranslation = CollapsedShowTranslationToggle.IsOn;
             else if (toggle == LyricsToggle) s.LyricsEnabled = LyricsToggle.IsOn;
             else if (toggle == TranslationToggle) s.ShowTranslation = TranslationToggle.IsOn;
+            else if (toggle == RomajiToggle) s.ShowRomaji = RomajiToggle.IsOn;
         });
+    }
+
+    private void OnResetHotkeysClick(object sender, RoutedEventArgs e)
+    {
+        StopRecording();
+        MutateSettings(s => s.Hotkeys = AppSettings.DefaultHotkeys());
+        UpdateHotkeyRows();
+    }
+
+    private void OnOpenDataDirClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(SettingsService.DataDirectory);
+            Process.Start(new ProcessStartInfo("explorer.exe", SettingsService.DataDirectory) { UseShellExecute = true });
+        }
+        catch (Exception ex) { ShowDataStatus("打开配置目录失败：" + ex.Message); }
+    }
+
+    private void OnOpenLyricsDirClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(_lyrics.CacheDirectory);
+            Process.Start(new ProcessStartInfo("explorer.exe", _lyrics.CacheDirectory) { UseShellExecute = true });
+        }
+        catch (Exception ex) { ShowDataStatus("打开歌词目录失败：" + ex.Message); }
+    }
+
+    private async void OnExportSettingsClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new FileSavePicker
+            {
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+                SuggestedFileName = $"LaLaLand-settings-{DateTime.Now:yyyyMMdd}",
+            };
+            picker.FileTypeChoices.Add("JSON 配置文件", [".json"]);
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSaveFileAsync();
+            if (file is null || _lyricsClosed) return;
+            await File.WriteAllTextAsync(file.Path, _settings.ExportJson());
+            ShowDataStatus($"已导出配置备份：{file.Name}");
+        }
+        catch (Exception ex) { if (!_lyricsClosed) ShowDataStatus("导出配置失败：" + ex.Message); }
+    }
+
+    private async void OnImportSettingsClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+            picker.FileTypeFilter.Add(".json");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSingleFileAsync();
+            if (file is null || _lyricsClosed) return;
+            var json = await File.ReadAllTextAsync(file.Path);
+            if (!_settings.TryImportJson(json, out var error))
+            {
+                ShowDataStatus("导入配置失败：" + error);
+                return;
+            }
+            Load();
+            UpdateLyricsManagement(force: true);
+            ShowDataStatus($"已导入配置：{file.Name}");
+        }
+        catch (Exception ex) { if (!_lyricsClosed) ShowDataStatus("导入配置失败：" + ex.Message); }
+    }
+
+    private async void OnResetAllSettingsClick(object sender, RoutedEventArgs e)
+    {
+        if (_dialogOpen) return;
+        _dialogOpen = true;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Content.XamlRoot,
+                Title = "恢复全部默认设置",
+                Content = "将重置外观、位置、行为、快捷键与单曲时间校准，但保留已导入的本地歌词与在线缓存。是否继续？",
+                PrimaryButtonText = "确认重置",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary && !_lyricsClosed)
+            {
+                _settings.ResetToDefaults();
+                Load();
+                UpdateLyricsManagement(force: true);
+                ShowDataStatus("已恢复全部默认设置");
+            }
+        }
+        catch (Exception ex) { if (!_lyricsClosed) ShowDataStatus("重置设置失败：" + ex.Message); }
+        finally { _dialogOpen = false; }
+    }
+
+    private void ShowDataStatus(string text)
+    {
+        DataActionStatus.Text = text;
+        DataActionStatus.Visibility = Visibility.Visible;
     }
 
     private void OnClearCacheClick(object sender, RoutedEventArgs e)
@@ -327,7 +673,7 @@ public sealed partial class SettingsWindow : Window
                 VerticalAlignment = VerticalAlignment.Center,
             };
             ToolTipService.SetToolTip(clear, "清除");
-            clear.Click += (_, _) => _settings.Update(s => s.Hotkeys[action] = null);
+            clear.Click += (_, _) => MutateSettings(s => s.Hotkeys[action] = null);
             Grid.SetColumn(clear, 2);
             grid.Children.Add(clear);
 
@@ -379,7 +725,7 @@ public sealed partial class SettingsWindow : Window
         }
         if (key is VirtualKey.Back or VirtualKey.Delete)
         {
-            _settings.Update(s => s.Hotkeys[action] = null);
+            MutateSettings(s => s.Hotkeys[action] = null);
             StopRecording();
             return;
         }
@@ -400,7 +746,7 @@ public sealed partial class SettingsWindow : Window
             return;
 
         var binding = new HotkeyBinding(modifiers, (uint)key);
-        _settings.Update(s =>
+        MutateSettings(s =>
         {
             // A combination can only belong to one action.
             foreach (var other in s.Hotkeys.Where(p => p.Key != action && p.Value == binding).Select(p => p.Key).ToList())

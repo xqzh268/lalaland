@@ -54,6 +54,17 @@ internal sealed class TrayIcon : IDisposable
         Native.Shell_NotifyIcon(Native.NIM_MODIFY, ref data);
     }
 
+    public void ShowBalloon(string title, string message)
+    {
+        if (!_added)
+            return;
+        var data = CreateData(Native.NIF_INFO | Native.NIF_SHOWTIP);
+        data.szInfoTitle = title.Length > 63 ? title[..60] + "..." : title;
+        data.szInfo = message.Length > 255 ? message[..252] + "..." : message;
+        data.dwInfoFlags = Native.NIIF_INFO;
+        Native.Shell_NotifyIcon(Native.NIM_MODIFY, ref data);
+    }
+
     private void Add()
     {
         var data = CreateData(Native.NIF_MESSAGE | Native.NIF_ICON | Native.NIF_TIP | Native.NIF_SHOWTIP);
@@ -100,18 +111,22 @@ internal sealed class TrayIcon : IDisposable
     {
         if (MenuProvider is null)
             return;
+        ShowPopupMenu(_window.Handle, MenuProvider(), x, y, Native.TPM_BOTTOMALIGN | Native.TPM_RIGHTALIGN);
+    }
 
+    internal static void ShowPopupMenu(IntPtr ownerHwnd, IReadOnlyList<MenuItem> items, int x, int y, uint alignFlags = 0)
+    {
         var actions = new List<Action?> { null }; // command ids start at 1
-        var menu = Build(MenuProvider(), actions);
+        var menu = Build(items, actions);
         try
         {
             if (x == 0 && y == 0 && Native.GetCursorPos(out var pt))
                 (x, y) = (pt.X, pt.Y);
 
             // Required so the menu closes when the user clicks elsewhere.
-            Native.SetForegroundWindow(_window.Handle);
-            int command = Native.TrackPopupMenuEx(menu, Native.TPM_RETURNCMD | Native.TPM_RIGHTBUTTON | Native.TPM_BOTTOMALIGN | Native.TPM_RIGHTALIGN, x, y, _window.Handle, IntPtr.Zero);
-            Native.PostMessage(_window.Handle, Native.WM_NULL, IntPtr.Zero, IntPtr.Zero);
+            Native.SetForegroundWindow(ownerHwnd);
+            int command = Native.TrackPopupMenuEx(menu, Native.TPM_RETURNCMD | Native.TPM_RIGHTBUTTON | alignFlags, x, y, ownerHwnd, IntPtr.Zero);
+            Native.PostMessage(ownerHwnd, Native.WM_NULL, IntPtr.Zero, IntPtr.Zero);
             if (command > 0 && command < actions.Count)
                 actions[command]?.Invoke();
         }

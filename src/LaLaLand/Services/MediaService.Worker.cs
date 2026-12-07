@@ -9,6 +9,28 @@ public sealed partial class MediaService
     private long _workerStarted;
     private int _workerRestarts;
     internal int? WorkerProcessId => _worker?.ProcessId;
+    public bool IsWorkerFaulted { get; private set; }
+    public event Action? WorkerFaultChanged;
+
+    private void SetWorkerFaulted(bool faulted)
+    {
+        if (IsWorkerFaulted == faulted) return;
+        IsWorkerFaulted = faulted;
+        WorkerFaultChanged?.Invoke();
+    }
+
+    public async Task ReconnectWorkerAsync()
+    {
+        if (_disposed || !_settings.Current.IsIslandVisible)
+            return;
+        _worker?.Dispose();
+        _worker = null;
+        _workerHasSession = false;
+        _workerRestarts = 0;
+        _monitoring = false;
+        SetWorkerFaulted(false);
+        await InitializeAsync();
+    }
 
     private async Task StartWorkerAsync()
     {
@@ -23,10 +45,18 @@ public sealed partial class MediaService
     }
     private void ApplyWorkerState(MediaWorkerState state)
     {
-        bool playbackChanged = IsPlaying != state.IsPlaying || Math.Abs(_playbackRate - state.Rate) > 0.001;
+        bool playbackChanged = IsPlaying != state.IsPlaying || Math.Abs(_playbackRate - state.Rate) > 0.001 ||
+                               CanSeek != state.CanSeek || CanShuffle != state.CanShuffle || IsShuffle != state.IsShuffle ||
+                               CanRepeat != state.CanRepeat || RepeatMode != state.RepeatMode;
         bool sessionChanged = _workerHasSession != state.HasSession || _workerSource != state.SourceAppId;
         _workerHasSession = state.HasSession;
         _workerSource = state.SourceAppId;
+        AvailableSessions = state.Sessions ?? [];
+        CanSeek = state.CanSeek;
+        CanShuffle = state.CanShuffle;
+        IsShuffle = state.IsShuffle;
+        CanRepeat = state.CanRepeat;
+        RepeatMode = state.RepeatMode;
         IsPlaying = state.IsPlaying;
         _playbackRate = state.Rate > 0 ? state.Rate : 1;
         Duration = TimeSpan.FromTicks(state.DurationTicks);
@@ -48,6 +78,13 @@ public sealed partial class MediaService
         if (++_workerRestarts > 3)
         {
             _monitoring = false;
+            IsPlaying = false;
+            Duration = TimeSpan.Zero;
+            _timelinePosition = TimeSpan.Zero;
+            _bounded = false;
+            SetTrack(null);
+            SetArtwork(null);
+            SetWorkerFaulted(true);
             Log.Error("Media worker repeatedly failed; monitoring stopped");
             return;
         }
@@ -62,14 +99,14 @@ public sealed partial class MediaService
             if (_monitoring && version == _monitoringVersion) RestartWorker();
         }
     }
-    private async Task<string?> WorkerCommandAsync(string command, long positionTicks = 0)
+    private async Task<string?> WorkerCommandAsync(string command, long positionTicks = 0, string? targetAppId = null)
     {
         try
         {
-            if (_worker is { } client) return await client.SendAsync(command, positionTicks);
+            if (_worker is { } client) return await client.SendAsync(command, positionTicks, targetAppId);
             using var temporary = new MediaWorkerClient(_ => { }, () => { }, () => _settings.Current.Source);
             await temporary.StartAsync(monitor: false);
-            return await temporary.SendAsync(command, positionTicks);
+            return await temporary.SendAsync(command, positionTicks, targetAppId);
         }
         catch (Exception ex) { Log.Error("Media worker command failed", ex); return null; }
     }

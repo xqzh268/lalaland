@@ -44,11 +44,14 @@ public sealed partial class LyricsService
             (failures[^1] as HttpRequestException)?.StatusCode);
     }
 
-    private async Task<Candidate?> FromNeteaseAsync(TrackInfo track, CancellationToken ct)
+    private async Task<Candidate?> FromNeteaseAsync(TrackInfo track, CancellationToken ct, string? customQuery = null, List<Candidate>? collect = null)
     {
         var seen = new HashSet<string>();
         var failures = new List<Exception>();
-        var queries = new[] { track.Title + " " + MainArtist(track.Artist), SearchTitle(track.Title) + " " + MainArtist(track.Artist), SearchTitle(track.Title) }.Distinct();
+        bool manual = !string.IsNullOrWhiteSpace(customQuery);
+        var queries = manual
+            ? [customQuery!.Trim()]
+            : new[] { track.Title + " " + MainArtist(track.Artist), SearchTitle(track.Title) + " " + MainArtist(track.Artist), SearchTitle(track.Title) }.Distinct();
         foreach (var query in queries)
         {
             using var search = await QueryJsonAsync("https://music.163.com/api/search/get/web?s=" + Uri.EscapeDataString(query.Trim()) + "&type=1&offset=0&limit=20", failures, ct);
@@ -61,7 +64,8 @@ public sealed partial class LyricsService
                     ? string.Join(" / ", artists.EnumerateArray().Select(a => Text(a, "name"))) : "";
                 var album = NestedText(song, "album", "name");
                 var duration = TimeSpan.FromMilliseconds(Math.Max(0, Number(song, "duration")));
-                return new Candidate("网易云音乐", null, null, null, Score(track, title, artist, album, duration), title, artist, duration, Text(song, "id"));
+                var score = manual ? RelaxedScore(customQuery!, track, title, artist, duration) : Score(track, title, artist, album, duration);
+                return new Candidate("网易云音乐", null, null, null, score, title, artist, duration, Text(song, "id"));
             }).Where(c => double.IsFinite(c.Score) && c.Id.Length > 0 && !seen.Contains(c.Id)).OrderByDescending(c => c.Score).Take(3).ToList();
             foreach (var candidate in candidates)
             {
@@ -69,10 +73,14 @@ public sealed partial class LyricsService
                 Candidate? lyrics;
                 try { lyrics = await NeteaseLyricsAsync(candidate, ct); }
                 catch (Exception ex) when (ex is HttpRequestException or JsonException) { failures.Add(ex); continue; }
-                if (lyrics is not null && !ToLyrics(lyrics).IsEmpty) return lyrics;
+                if (lyrics is not null && !ToLyrics(lyrics).IsEmpty)
+                {
+                    if (collect is null) return lyrics;
+                    collect.Add(lyrics);
+                }
             }
         }
-        ReportUnavailable(failures);
+        if (collect is null || collect.Count == 0) ReportUnavailable(failures);
         return null;
     }
 
@@ -101,68 +109,99 @@ public sealed partial class LyricsService
             if (!ToLyrics(lyrics).IsEmpty) return lyrics;
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { Log.Error("Netease word lyrics unavailable, trying LRC", ex); }
-        using var fallback = await GetJsonAsync($"https://music.163.com/api/song/lyric?id={Uri.EscapeDataString(candidate.Id)}&lv=1&tv=-1", ct);
+        using var fallback = await GetJsonAsync($"https://music.163.com/api/song/lyric?id={Uri.EscapeDataString(candidate.Id)}&lv=1&tv=-1&rv=-1", ct);
         return fallback is null ? null : WithNeteaseLyrics(candidate, fallback.RootElement);
     }
 
-    private static Candidate WithNeteaseLyrics(Candidate candidate, JsonElement root) => candidate with
+    private static Candidate WithNeteaseLyrics(Candidate candidate, JsonElement root)
     {
-        Lrc = NestedText(root, "lrc", "lyric"), Translation = NestedText(root, "tlyric", "lyric"), Yrc = NestedText(root, "yrc", "lyric"),
-    };
+        var roma = NestedText(root, "romalrc", "lyric");
+        if (string.IsNullOrWhiteSpace(roma)) roma = NestedText(root, "yromalrc", "lyric");
+        return candidate with
+        {
+            Lrc = NestedText(root, "lrc", "lyric"),
+            Translation = NestedText(root, "tlyric", "lyric"),
+            Yrc = NestedText(root, "yrc", "lyric"),
+            Romaji = string.IsNullOrWhiteSpace(roma) ? null : roma,
+        };
+    }
 
-    private async Task<Candidate?> FromLrclibAsync(TrackInfo track, CancellationToken ct)
+    private async Task<Candidate?> FromLrclibAsync(TrackInfo track, CancellationToken ct, string? customQuery = null, List<Candidate>? collect = null)
     {
         string Parameters(string title, string artist) => "track_name=" + Uri.EscapeDataString(title) + "&artist_name=" + Uri.EscapeDataString(artist);
         Candidate? plainFallback = null;
         var failures = new List<Exception>();
-        using (var exact = await QueryJsonAsync("https://lrclib.net/api/get?" + Parameters(track.Title, track.Artist) +
-            "&album_name=" + Uri.EscapeDataString(track.Album) + "&duration=" + track.Duration.TotalSeconds.ToString("F0", CultureInfo.InvariantCulture), failures, ct))
+        bool manual = !string.IsNullOrWhiteSpace(customQuery);
+        if (!manual)
         {
-            if (exact is not null && LrclibCandidate(track, exact.RootElement) is { } found && !ToLyrics(found).IsEmpty)
+            using var exact = await QueryJsonAsync("https://lrclib.net/api/get?" + Parameters(track.Title, track.Artist) +
+                "&album_name=" + Uri.EscapeDataString(track.Album) + "&duration=" + track.Duration.TotalSeconds.ToString("F0", CultureInfo.InvariantCulture), failures, ct);
+            if (exact is not null && LrclibCandidate(track, exact.RootElement, null) is { } found && !ToLyrics(found).IsEmpty)
             {
-                if (ToLyrics(found).IsSynced) return found;
-                plainFallback = found;
+                if (collect is not null) collect.Add(found);
+                else if (ToLyrics(found).IsSynced) return found;
+                else plainFallback = found;
             }
         }
-        var queries = new[] { Parameters(track.Title, MainArtist(track.Artist)), Parameters(SearchTitle(track.Title), MainArtist(track.Artist)),
-            "q=" + Uri.EscapeDataString(SearchTitle(track.Title) + " " + MainArtist(track.Artist)),
-            "q=" + Uri.EscapeDataString(SearchTitle(track.Title)) }.Distinct();
+        var queries = manual
+            ? ["q=" + Uri.EscapeDataString(customQuery!.Trim())]
+            : new[] { Parameters(track.Title, MainArtist(track.Artist)), Parameters(SearchTitle(track.Title), MainArtist(track.Artist)),
+                "q=" + Uri.EscapeDataString(SearchTitle(track.Title) + " " + MainArtist(track.Artist)),
+                "q=" + Uri.EscapeDataString(SearchTitle(track.Title)) }.Distinct();
         foreach (var query in queries)
         {
             JsonDocument? searchResult;
             try { searchResult = await QueryJsonAsync("https://lrclib.net/api/search?" + query, failures, ct); }
-            catch (Exception) when (plainFallback is not null) { return plainFallback; }
+            catch (Exception) when (plainFallback is not null && collect is null) { return plainFallback; }
             using var search = searchResult;
             if (search is null || search.RootElement.ValueKind != JsonValueKind.Array) continue;
-            var best = search.RootElement.EnumerateArray().Select(song => LrclibCandidate(track, song)).Where(c => c is not null)
-                .Select(c => c!).Where(c => !ToLyrics(c).IsEmpty).OrderByDescending(c => c.Score + Quality(c)).FirstOrDefault();
+            var scored = search.RootElement.EnumerateArray()
+                .Select(song => LrclibCandidate(track, song, customQuery))
+                .Where(c => c is not null)
+                .Select(c => c!)
+                .Where(c => !ToLyrics(c).IsEmpty)
+                .OrderByDescending(c => c.Score + Quality(c, Options.Preference))
+                .ToList();
+            if (collect is not null)
+            {
+                foreach (var item in scored.Take(3))
+                    if (collect.All(e => e.Source != item.Source || e.Id != item.Id))
+                        collect.Add(item);
+                continue;
+            }
+            var best = scored.FirstOrDefault();
             if (best is not null)
             {
                 if (ToLyrics(best).IsSynced) return best;
                 if (plainFallback is null || best.Score > plainFallback.Score) plainFallback = best;
             }
         }
-        if (plainFallback is null) ReportUnavailable(failures);
+        if (collect is null && plainFallback is null) ReportUnavailable(failures);
         return plainFallback;
     }
 
-    private static Candidate? LrclibCandidate(TrackInfo track, JsonElement song)
+    private static Candidate? LrclibCandidate(TrackInfo track, JsonElement song, string? customQuery)
     {
         var title = Text(song, "trackName");
         var artist = Text(song, "artistName");
         var duration = TimeSpan.FromSeconds(Math.Max(0, Number(song, "duration")));
-        var score = Score(track, title, artist, Text(song, "albumName"), duration);
+        var score = !string.IsNullOrWhiteSpace(customQuery)
+            ? RelaxedScore(customQuery, track, title, artist, duration)
+            : Score(track, title, artist, Text(song, "albumName"), duration);
         if (!double.IsFinite(score)) return null;
         var synced = Text(song, "syncedLyrics");
         return new Candidate("LRCLIB", string.IsNullOrWhiteSpace(synced) ? Text(song, "plainLyrics") : synced,
             null, null, score, title, artist, duration, Text(song, "id"));
     }
 
-    private async Task<Candidate?> FromKugouAsync(TrackInfo track, CancellationToken ct)
+    private async Task<Candidate?> FromKugouAsync(TrackInfo track, CancellationToken ct, string? customQuery = null, List<Candidate>? collect = null)
     {
         var seen = new HashSet<string>();
         var failures = new List<Exception>();
-        var queries = new[] { track.Title + " " + MainArtist(track.Artist), SearchTitle(track.Title) + " " + MainArtist(track.Artist), SearchTitle(track.Title) }.Distinct();
+        bool manual = !string.IsNullOrWhiteSpace(customQuery);
+        var queries = manual
+            ? [customQuery!.Trim()]
+            : new[] { track.Title + " " + MainArtist(track.Artist), SearchTitle(track.Title) + " " + MainArtist(track.Artist), SearchTitle(track.Title) }.Distinct();
         foreach (var query in queries)
         {
             using var search = await QueryJsonAsync("https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword=" +
@@ -173,7 +212,8 @@ public sealed partial class LyricsService
                 var title = Text(song, "song");
                 var artist = Text(song, "singer");
                 var duration = TimeSpan.FromMilliseconds(Math.Max(0, Number(song, "duration")));
-                return (Candidate: new Candidate("酷狗音乐", null, null, null, Score(track, title, artist, "", duration), title, artist, duration, Text(song, "id")),
+                var score = manual ? RelaxedScore(customQuery!, track, title, artist, duration) : Score(track, title, artist, "", duration);
+                return (Candidate: new Candidate("酷狗音乐", null, null, null, score, title, artist, duration, Text(song, "id")),
                     AccessKey: Text(song, "accesskey"));
             }).Where(c => double.IsFinite(c.Candidate.Score) && c.Candidate.Id.Length > 0 && !seen.Contains(c.Candidate.Id))
                 .OrderByDescending(c => c.Candidate.Score).Take(3).ToList();
@@ -188,12 +228,16 @@ public sealed partial class LyricsService
                 try
                 {
                     var candidate = match.Candidate with { Lrc = Encoding.UTF8.GetString(Convert.FromBase64String(content)) };
-                    if (!ToLyrics(candidate).IsEmpty) return candidate;
+                    if (!ToLyrics(candidate).IsEmpty)
+                    {
+                        if (collect is null) return candidate;
+                        collect.Add(candidate);
+                    }
                 }
                 catch (FormatException) { /* Malformed candidate; another matching recording may work. */ }
             }
         }
-        ReportUnavailable(failures);
+        if (collect is null || collect.Count == 0) ReportUnavailable(failures);
         return null;
     }
 
@@ -203,16 +247,19 @@ public sealed partial class LyricsService
     /// QQ音乐的搜索接口返回 songmid，歌词接口要求带 y.qq.com Referer。
     /// 这里仅读取公开的歌词元数据，不需要 QQ 登录态或播放接口凭据。
     /// </summary>
-    private async Task<Candidate?> FromQqMusicAsync(TrackInfo track, CancellationToken ct)
+    private async Task<Candidate?> FromQqMusicAsync(TrackInfo track, CancellationToken ct, string? customQuery = null, List<Candidate>? collect = null)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var failures = new List<Exception>();
-        var queries = new[]
-        {
-            track.Title + " " + MainArtist(track.Artist),
-            SearchTitle(track.Title) + " " + MainArtist(track.Artist),
-            SearchTitle(track.Title),
-        }.Distinct(StringComparer.Ordinal);
+        bool manual = !string.IsNullOrWhiteSpace(customQuery);
+        var queries = manual
+            ? [customQuery!.Trim()]
+            : new[]
+            {
+                track.Title + " " + MainArtist(track.Artist),
+                SearchTitle(track.Title) + " " + MainArtist(track.Artist),
+                SearchTitle(track.Title),
+            }.Distinct(StringComparer.Ordinal);
 
         foreach (var query in queries)
         {
@@ -233,8 +280,8 @@ public sealed partial class LyricsService
                 var duration = TimeSpan.FromSeconds(Math.Max(0, Number(item, "interval")));
                 var id = Text(item, "mid");
                 if (id.Length == 0) id = Text(item, "songmid");
-                return new Candidate("QQ音乐", null, null, null,
-                    Score(track, title, artist, album, duration), title, artist, duration, id);
+                var score = manual ? RelaxedScore(customQuery!, track, title, artist, duration) : Score(track, title, artist, album, duration);
+                return new Candidate("QQ音乐", null, null, null, score, title, artist, duration, id);
             }).Where(c => double.IsFinite(c.Score) && c.Id.Length > 0 && seen.Add(c.Id))
                 .OrderByDescending(c => c.Score).Take(3).ToList();
 
@@ -242,11 +289,14 @@ public sealed partial class LyricsService
             {
                 var lyrics = await QqMusicLyricsAsync(candidate, ct, failures);
                 if (lyrics is not null && !ToLyrics(lyrics).IsEmpty)
-                    return lyrics;
+                {
+                    if (collect is null) return lyrics;
+                    collect.Add(lyrics);
+                }
             }
         }
 
-        ReportUnavailable(failures);
+        if (collect is null || collect.Count == 0) ReportUnavailable(failures);
         return null;
     }
 

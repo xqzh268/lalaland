@@ -24,7 +24,7 @@ internal sealed class MediaWorkerClient(Action<MediaWorkerState> snapshot, Actio
         _ = ReadAsync(_process);
         await SendAsync(monitor ? "monitor" : "ready");
     }
-    public async Task<string?> SendAsync(string command, long positionTicks = 0)
+    public async Task<string?> SendAsync(string command, long positionTicks = 0, string? targetAppId = null)
     {
         int id = Interlocked.Increment(ref _id);
         var reply = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -35,7 +35,7 @@ internal sealed class MediaWorkerClient(Action<MediaWorkerState> snapshot, Actio
             try
             {
                 if (_process is not { HasExited: false } process) throw new IOException("媒体监听已断开");
-                await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new MediaWorkerRequest(id, command, source(), positionTicks), MediaWorker.Json)).ConfigureAwait(false);
+                await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new MediaWorkerRequest(id, command, source(), positionTicks, targetAppId), MediaWorker.Json)).ConfigureAwait(false);
                 await process.StandardInput.FlushAsync().ConfigureAwait(false);
             }
             finally { _write.Release(); }

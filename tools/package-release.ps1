@@ -24,7 +24,7 @@ New-Item -ItemType Directory -Path $releases -Force | Out-Null
 vpk download github --repoUrl $repo --outputDir $releases 2>&1 | Out-Host
 
 $pack = @('pack', '--packId', 'LaLaLandApp', '--packVersion', $version, '--packDir', $publish, '--mainExe', 'LaLaLand.exe',
-    '--packTitle', 'LaLaLand', '--packAuthors', 'LaLaLand', '--icon', 'src/LaLaLand/Assets/LaLaLand.ico',
+    '--packTitle', 'LaLaLand', '--packAuthors', 'LaLaLand', '--icon', 'src/LaLaLand/Assets/LaLaLand-v2.ico',
     '--framework', 'net8.0-x64-desktop', '--outputDir', $releases)
 if ($Notes) { $pack += @('--releaseNotes', $Notes) }
 vpk @pack

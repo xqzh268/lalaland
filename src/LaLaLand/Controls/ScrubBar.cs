@@ -19,6 +19,7 @@ public sealed class ScrubBar : Grid
     private const float HoverThickness = 1.75f;
 
     private readonly Grid _bar;
+    private readonly Rectangle _track;
     private readonly Rectangle _fill;
     private readonly Ellipse _knob;
     private readonly Visual _fillVisual;
@@ -49,7 +50,8 @@ public sealed class ScrubBar : Grid
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent); // whole height is hit-testable
 
         _bar = new Grid { Height = 4, VerticalAlignment = VerticalAlignment.Center };
-        _bar.Children.Add(new Rectangle { RadiusX = 2, RadiusY = 2, Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0x2E, 255, 255, 255)) });
+        _track = new Rectangle { RadiusX = 2, RadiusY = 2, Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(0x2E, 255, 255, 255)) };
+        _bar.Children.Add(_track);
         _fill = new Rectangle { RadiusX = 2, RadiusY = 2 };
         _bar.Children.Add(_fill);
         Children.Add(_bar);
@@ -80,6 +82,16 @@ public sealed class ScrubBar : Grid
         PointerMoved += OnMoved;
         PointerReleased += OnReleased;
         PointerCaptureLost += (_, _) => EndDrag(commit: false);
+    }
+
+    public void SetTheme(bool light)
+    {
+        _track.Fill = new SolidColorBrush(light
+            ? Windows.UI.Color.FromArgb(0x24, 0, 0, 0)
+            : Windows.UI.Color.FromArgb(0x2E, 255, 255, 255));
+        _knob.Fill = new SolidColorBrush(light
+            ? Windows.UI.Color.FromArgb(255, 28, 28, 30)
+            : Microsoft.UI.Colors.White);
     }
 
     /// <summary>Shows a static value (stops any running animation). Ignored while the user is dragging.</summary>

@@ -54,8 +54,26 @@
                     </Border>
 
                     <Grid x:Name="TickerHost" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center">
-                        <controls:SweepText x:Name="TickerA" VerticalAlignment="Center" />
-                        <controls:SweepText x:Name="TickerB" VerticalAlignment="Center" />
+                        <StackPanel x:Name="TickerSlotA" VerticalAlignment="Center" Spacing="1">
+                            <controls:SweepText x:Name="TickerA" VerticalAlignment="Center" />
+                            <TextBlock
+                                x:Name="TickerSubA"
+                                FontSize="11.5"
+                                MaxLines="1"
+                                Opacity="0.72"
+                                TextTrimming="CharacterEllipsis"
+                                Visibility="Collapsed" />
+                        </StackPanel>
+                        <StackPanel x:Name="TickerSlotB" VerticalAlignment="Center" Spacing="1">
+                            <controls:SweepText x:Name="TickerB" VerticalAlignment="Center" />
+                            <TextBlock
+                                x:Name="TickerSubB"
+                                FontSize="11.5"
+                                MaxLines="1"
+                                Opacity="0.72"
+                                TextTrimming="CharacterEllipsis"
+                                Visibility="Collapsed" />
+                        </StackPanel>
                     </Grid>
 
                     <!-- Volume HUD: briefly replaces the ticker when the volume changes while collapsed -->
@@ -73,7 +91,7 @@
                         </Grid.ColumnDefinitions>
                         <FontIcon x:Name="HudGlyph" FontFamily="{StaticResource IconFont}" FontSize="13" Glyph="&#xE995;" />
                         <Grid Grid.Column="1" Height="4" VerticalAlignment="Center">
-                            <Rectangle Fill="#2EFFFFFF" RadiusX="2" RadiusY="2" />
+                            <Rectangle x:Name="HudTrack" Fill="#2EFFFFFF" RadiusX="2" RadiusY="2" />
                             <Rectangle x:Name="HudFill" Fill="White" RadiusX="2" RadiusY="2" />
                         </Grid>
                         <TextBlock x:Name="HudText" Grid.Column="2" MinWidth="28" FontSize="12" FontWeight="SemiBold" TextAlignment="Right" />
@@ -99,13 +117,13 @@
                         VerticalAlignment="Center"
                         Orientation="Horizontal"
                         Visibility="Collapsed">
-                        <Button Width="30" Height="30" Click="OnPreviousClick" Style="{StaticResource IslandIconButtonStyle}">
+                        <Button x:Name="MiniPrevButton" Width="30" Height="30" Click="OnPreviousClick" Style="{StaticResource IslandIconButtonStyle}">
                             <FontIcon FontFamily="{StaticResource IconFont}" FontSize="12" Glyph="&#xE892;" />
                         </Button>
-                        <Button Width="30" Height="30" Click="OnPlayPauseClick" Style="{StaticResource IslandIconButtonStyle}">
+                        <Button x:Name="MiniPlayButton" Width="30" Height="30" Click="OnPlayPauseClick" Style="{StaticResource IslandIconButtonStyle}">
                             <FontIcon x:Name="MiniPlayGlyph" FontFamily="{StaticResource IconFont}" FontSize="14" Glyph="&#xE768;" />
                         </Button>
-                        <Button Width="30" Height="30" Click="OnNextClick" Style="{StaticResource IslandIconButtonStyle}">
+                        <Button x:Name="MiniNextButton" Width="30" Height="30" Click="OnNextClick" Style="{StaticResource IslandIconButtonStyle}">
                             <FontIcon FontFamily="{StaticResource IconFont}" FontSize="12" Glyph="&#xE893;" />
                         </Button>
                     </StackPanel>
@@ -172,6 +190,7 @@
                                     FontSize="11"
                                     MaxLines="1"
                                     Opacity="0.4"
+                                    PointerReleased="OnSourcePointerReleased"
                                     TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                             <StackPanel Grid.Column="2" VerticalAlignment="Top" Orientation="Horizontal">
@@ -219,18 +238,25 @@
                                 ToolTipService.ToolTip="歌词">
                                 <FontIcon FontFamily="{StaticResource IconFont}" FontSize="15" Glyph="&#xE8FD;" />
                             </Button>
-                            <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="14">
-                                <Button Width="42" Height="42" CornerRadius="21" Click="OnPreviousClick" Style="{StaticResource IslandIconButtonStyle}">
+                            <StackPanel x:Name="TransportPanel" HorizontalAlignment="Center" Orientation="Horizontal" Spacing="14">
+                                <Button x:Name="ShuffleButton" Width="32" Height="32" CornerRadius="16" Click="OnShuffleClick" Style="{StaticResource IslandIconButtonStyle}" Visibility="Collapsed" ToolTipService.ToolTip="随机播放">
+                                    <FontIcon x:Name="ShuffleGlyph" FontFamily="{StaticResource IconFont}" FontSize="13" Glyph="&#xE8B1;" />
+                                </Button>
+                                <Button x:Name="PrevButton" Width="42" Height="42" CornerRadius="21" Click="OnPreviousClick" Style="{StaticResource IslandIconButtonStyle}">
                                     <FontIcon FontFamily="{StaticResource IconFont}" FontSize="18" Glyph="&#xE892;" />
                                 </Button>
-                                <Button Width="48" Height="48" CornerRadius="24" Click="OnPlayPauseClick" Style="{StaticResource IslandIconButtonStyle}">
+                                <Button x:Name="PlayButton" Width="48" Height="48" CornerRadius="24" Click="OnPlayPauseClick" Style="{StaticResource IslandIconButtonStyle}">
                                     <FontIcon x:Name="PlayGlyph" FontFamily="{StaticResource IconFont}" FontSize="24" Glyph="&#xE768;" />
                                 </Button>
-                                <Button Width="42" Height="42" CornerRadius="21" Click="OnNextClick" Style="{StaticResource IslandIconButtonStyle}">
+                                <Button x:Name="NextButton" Width="42" Height="42" CornerRadius="21" Click="OnNextClick" Style="{StaticResource IslandIconButtonStyle}">
                                     <FontIcon FontFamily="{StaticResource IconFont}" FontSize="18" Glyph="&#xE893;" />
+                                </Button>
+                                <Button x:Name="RepeatButton" Width="32" Height="32" CornerRadius="16" Click="OnRepeatClick" Style="{StaticResource IslandIconButtonStyle}" Visibility="Collapsed" ToolTipService.ToolTip="循环模式">
+                                    <FontIcon x:Name="RepeatGlyph" FontFamily="{StaticResource IconFont}" FontSize="13" Glyph="&#xE8EE;" />
                                 </Button>
                             </StackPanel>
                             <Button
+                                x:Name="OpenPlayerButton"
                                 HorizontalAlignment="Right"
                                 Click="OnOpenPlayerClick"
                                 Style="{StaticResource IslandIconButtonStyle}"
@@ -247,6 +273,7 @@
                                 <ColumnDefinition Width="40" />
                             </Grid.ColumnDefinitions>
                             <Button
+                                x:Name="MuteButton"
                                 Width="30"
                                 Height="30"
                                 Click="OnMuteClick"
@@ -267,6 +294,50 @@
 
                     <controls:LyricsPanel x:Name="LyricsView" Grid.Row="1" />
                     <controls:LyricFlowPanel x:Name="LyricFlow" Grid.Row="1" />
+                    <Border
+                        x:Name="LyricQuickBar"
+                        Grid.Row="1"
+                        Margin="0,0,12,10"
+                        Padding="6,3"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Background="#B816161A"
+                        BorderBrush="#26FFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="14"
+                        Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <Button
+                                x:Name="LyricDelayButton"
+                                Width="Auto"
+                                Height="24"
+                                MinWidth="40"
+                                Padding="6,0"
+                                Click="OnLyricQuickDelayClick"
+                                Style="{StaticResource IslandIconButtonStyle}"
+                                ToolTipService.ToolTip="歌词延后 200 ms">
+                                <TextBlock FontSize="11" FontWeight="SemiBold" Text="−0.2s" />
+                            </Button>
+                            <TextBlock
+                                x:Name="LyricOffsetToast"
+                                Margin="4,0"
+                                VerticalAlignment="Center"
+                                FontSize="11"
+                                Opacity="0.85"
+                                Visibility="Collapsed" />
+                            <Button
+                                x:Name="LyricAdvanceButton"
+                                Width="Auto"
+                                Height="24"
+                                MinWidth="40"
+                                Padding="6,0"
+                                Click="OnLyricQuickAdvanceClick"
+                                Style="{StaticResource IslandIconButtonStyle}"
+                                ToolTipService.ToolTip="歌词提前 200 ms">
+                                <TextBlock FontSize="11" FontWeight="SemiBold" Text="+0.2s" />
+                            </Button>
+                        </StackPanel>
+                    </Border>
                 </Grid>
             </Grid>
 

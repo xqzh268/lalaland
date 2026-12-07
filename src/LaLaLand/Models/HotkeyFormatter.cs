@@ -65,6 +65,9 @@ public static class HotkeyFormatter
         HotkeyAction.VolumeUp => "音量 +",
         HotkeyAction.VolumeDown => "音量 −",
         HotkeyAction.ToggleMute => "静音 / 取消静音",
+        HotkeyAction.ToggleClickThrough => "锁定 / 解锁鼠标穿透",
+        HotkeyAction.LyricOffsetAdvance => "歌词提前 200 ms",
+        HotkeyAction.LyricOffsetDelay => "歌词延后 200 ms",
         _ => action.ToString(),
     };
 }

@@ -9,7 +9,10 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Graphics;
+using Windows.UI.Core;
 using WinRT.Interop;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml.Input;
 
 namespace LaLaLand.Views;
 
@@ -23,14 +26,15 @@ public sealed partial class IslandWindow : Window
     private const double WindowMargin = 18; // transparent slack around the island for overshoot
     private const double CollapsedHeight = 38;
     private const double CardHeight = 212;
-    private const double LyricsHeight = 236;
+    private const double MinLyricsHeight = 160, MaxLyricsHeight = 420;
     private const double MinExpandedWidth = 340, MaxExpandedWidth = 600;
-    private const double FullHeight = CardHeight + LyricsHeight;
     // The island box is larger than the largest state so the springy overshoot is never cut off.
     private const double OvershootRoom = 24;
+    private double LyricsHeight => Math.Clamp(_settings.Current.LyricsPanelHeight, MinLyricsHeight, MaxLyricsHeight);
+    private double FullHeight => CardHeight + LyricsHeight;
     private double ExpandedWidth => Math.Clamp(_settings.Current.ExpandedWidth, MinExpandedWidth, MaxExpandedWidth);
     private double IslandMaxWidth => ExpandedWidth + 2 * OvershootRoom;
-    private const double IslandMaxHeight = FullHeight + 2 * OvershootRoom;
+    private double IslandMaxHeight => FullHeight + 2 * OvershootRoom;
 
     private readonly SettingsService _settings;
     private readonly MediaService _media;
@@ -53,6 +57,14 @@ public sealed partial class IslandWindow : Window
     private double _dpiScale = 1;
     private bool _isShown;
     private bool _allowClose;
+    private bool _draggingPosition;
+    private bool _dragModeArmed;
+    private bool _suppressNextCardClick;
+    private Native.POINT _dragStartCursor;
+    private double _dragStartOffX, _dragStartOffY;
+
+    internal Func<IReadOnlyList<TrayIcon.MenuItem>>? ContextMenuProvider { get; set; }
+    public event Action<int, string?>? OpenSettingsRequested;
 
     public IslandWindow(SettingsService settings, MediaService media, LyricsService lyrics, AppleMusicAutomation appleMusic, VolumeService volume)
     {
@@ -100,8 +112,11 @@ public sealed partial class IslandWindow : Window
         InitPlayback();
 
         Root.PointerEntered += (_, _) => OnPointerEnteredIsland();
-        Root.PointerMoved += (_, _) => OnPointerEnteredIsland();
-        Root.PointerExited += (_, _) => OnPointerExitedIsland();
+        Root.PointerMoved += OnRootPointerMoved;
+        Root.PointerExited += (_, _) => { UpdateLyricsHoverBar(false); OnPointerExitedIsland(); };
+        Root.PointerPressed += OnRootPointerPressed;
+        Root.PointerReleased += OnRootPointerReleased;
+        Root.PointerCaptureLost += OnRootPointerCaptureLost;
         Root.Loaded += (_, _) => UpdatePlacement();
         Root.XamlRootChanged(_ => UpdatePlacement());
         _appWindow.Closing += (_, e) => e.Cancel = !_allowClose;
@@ -129,7 +144,8 @@ public sealed partial class IslandWindow : Window
             presenter.IsMinimizable = false;
             presenter.IsAlwaysOnTop = true;
         }
-        _appWindow.IsShownInSwitchers = false;
+        try { _appWindow.IsShownInSwitchers = false; }
+        catch (Exception error) { Log.Info("IsShownInSwitchers unavailable: " + error.Message); }
 
         long style = (long)Native.GetWindowLongPtr(_hwnd, Native.GWL_STYLE);
         style &= ~(Native.WS_CAPTION | Native.WS_THICKFRAME | Native.WS_SYSMENU | Native.WS_MINIMIZEBOX | Native.WS_MAXIMIZEBOX);
@@ -213,6 +229,8 @@ public sealed partial class IslandWindow : Window
         _settings.Changed -= ApplySettings;
         _settings.LyricPaintChanged -= ApplyLyricForeground;
         _media.TrackChanged -= OnTrackChanged;
+        _media.WorkerFaultChanged -= OnTrackChanged;
+        _media.SessionChanged -= OnSessionChanged;
         _media.ArtworkChanged -= OnArtworkChanged;
         _media.PlaybackStateChanged -= OnPlaybackStateChanged;
         _media.TimelineChanged -= OnTimelineChanged;
@@ -221,7 +239,7 @@ public sealed partial class IslandWindow : Window
         _pendingVolume = null;
         _analyzer.Dispose();
         foreach (var timer in new[] { _watchTimer, _settleTimer, _hoverTimer, _collapseTimer, _regionTimer,
-                     _hideTimer, _leaveTimer, _gamePeekTimer, _frameTimer, _lyricTimer, _clockTimer, _morphTimer, _hudTimer })
+                     _hideTimer, _leaveTimer, _gamePeekTimer, _frameTimer, _lyricTimer, _clockTimer, _morphTimer, _hudTimer, _offsetToastTimer })
             timer.Stop();
         LyricFlow.SetLive(false);
         StopRipples();
@@ -251,12 +269,139 @@ public sealed partial class IslandWindow : Window
         };
 
         ApplyLayout();
+        ApplyClickThrough();
         ApplyMaterial();
         ApplyCollapsedStyle();
         ApplyLyricSettings();
         UpdatePlacement();
         UpdateVisibility();
         CheckZOrder();
+    }
+
+    private void ApplyClickThrough()
+    {
+        bool locked = _settings.Current.ClickThroughLocked && !_dragModeArmed;
+        long ex = (long)Native.GetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE);
+        long next = locked ? (ex | Native.WS_EX_TRANSPARENT) : (ex & ~Native.WS_EX_TRANSPARENT);
+        if (next != ex)
+            Native.SetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE, (IntPtr)next);
+        if (locked)
+        {
+            _pointerInside = false;
+            _hoverTimer.Stop();
+            _collapseTimer.Stop();
+            _leaveTimer.Stop();
+            UpdateLyricsHoverBar(false);
+            if (_lyricsPinned)
+                SetPinned(false);
+            if (_state != IslandState.Collapsed)
+                GoTo(IslandState.Collapsed);
+        }
+    }
+
+    public void ArmDragPositioning()
+    {
+        _dragModeArmed = true;
+        ApplyClickThrough();
+        if (!_isShown)
+            _settings.Update(s => s.IsIslandVisible = true);
+    }
+
+    private static bool IsAltDown() =>
+        InputKeyboardSource.GetKeyStateForCurrentThread(global::Windows.System.VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down);
+
+    private void OnRootPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var props = e.GetCurrentPoint(Root).Properties;
+        if (!props.IsLeftButtonPressed || (!IsAltDown() && !_dragModeArmed))
+            return;
+        if (IsInsideButton(e.OriginalSource as DependencyObject) && !_dragModeArmed)
+            return;
+        if (!Native.GetCursorPos(out var pt))
+            return;
+        if (!Root.CapturePointer(e.Pointer))
+            return;
+        e.Handled = true;
+        _draggingPosition = true;
+        _suppressNextCardClick = true;
+        _dragStartCursor = pt;
+        _dragStartOffX = _settings.Current.OffsetX;
+        _dragStartOffY = _settings.Current.OffsetY;
+        _hoverTimer.Stop();
+        _collapseTimer.Stop();
+    }
+
+    private void OnRootPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_draggingPosition)
+        {
+            if (Native.GetCursorPos(out var pt))
+            {
+                double dx = (pt.X - _dragStartCursor.X) / _dpiScale;
+                double dy = (pt.Y - _dragStartCursor.Y) / _dpiScale;
+                double nextX = _ax switch
+                {
+                    0f => Math.Max(0, _dragStartOffX + dx),
+                    1f => Math.Max(0, _dragStartOffX - dx),
+                    _ => _dragStartOffX + dx,
+                };
+                if (_ax == 0.5f && Math.Abs(nextX) <= 8)
+                    nextX = 0;
+                double nextY = _ay == 0f ? _dragStartOffY + dy : _dragStartOffY - dy;
+                _settings.Current.OffsetX = Math.Round(Math.Clamp(nextX, -2000, 2000));
+                _settings.Current.OffsetY = Math.Round(Math.Clamp(nextY, -200, 2000));
+                UpdatePlacement();
+            }
+            e.Handled = true;
+            return;
+        }
+        OnPointerEnteredIsland();
+        if (_state == IslandState.Full && _lyrics.IsSynced && LyricFlow.Visibility == Visibility.Visible)
+        {
+            var pt = e.GetCurrentPoint(LyricFlow).Position;
+            UpdateLyricsHoverBar(pt.X >= 0 && pt.X <= LyricFlow.ActualWidth && pt.Y >= 0 && pt.Y <= LyricFlow.ActualHeight);
+        }
+        else
+        {
+            UpdateLyricsHoverBar(false);
+        }
+    }
+
+    private void OnRootPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        var props = e.GetCurrentPoint(Root).Properties;
+        if (_draggingPosition)
+        {
+            e.Handled = true;
+            Root.ReleasePointerCapture(e.Pointer);
+            FinishDrag();
+            return;
+        }
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse &&
+            props.PointerUpdateKind == PointerUpdateKind.RightButtonReleased &&
+            ContextMenuProvider is not null)
+        {
+            e.Handled = true;
+            if (Native.GetCursorPos(out var pt))
+                TrayIcon.ShowPopupMenu(_hwnd, ContextMenuProvider(), pt.X, pt.Y);
+        }
+    }
+
+    private void OnRootPointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        if (_draggingPosition)
+            FinishDrag();
+    }
+
+    private void FinishDrag()
+    {
+        _draggingPosition = false;
+        _dragModeArmed = false;
+        _suppressNextCardClick = false;
+        double x = _settings.Current.OffsetX;
+        double y = _settings.Current.OffsetY;
+        _settings.Update(s => { s.OffsetX = x; s.OffsetY = y; });
+        ApplyClickThrough();
     }
 
     private void ApplyLayout()
@@ -286,11 +431,13 @@ public sealed partial class IslandWindow : Window
         Grid.SetRow(NowPlayingCard, top ? 0 : 1);
         Grid.SetRow(LyricsView, top ? 1 : 0);
         Grid.SetRow(LyricFlow, top ? 1 : 0);
+        Grid.SetRow(LyricQuickBar, top ? 1 : 0);
 
         Anim.Visual(CollapsedLayer).CenterPoint = new Vector3((float)(_ax * CollapsedMaxWidth), (float)(_ay * CollapsedTwoLineHeight), 0);
         Anim.Visual(ExpandedLayer).CenterPoint = new Vector3((float)(_ax * ExpandedWidth), (float)(_ay * FullHeight), 0);
 
         UpdateMotionAnchor();
+        UpdateDiscPosition();
     }
 
     // ---------------------------------------------------------------- placement
@@ -411,7 +558,7 @@ public sealed partial class IslandWindow : Window
 
     private bool ShouldShow =>
         _settings.Current.IsIslandVisible && !_exclusiveOnOurDisplay && !HiddenByGame &&
-        (_media.Track is not null || !_settings.Current.HideWhenIdle);
+        (_media.Track is not null || _media.IsWorkerFaulted || !_settings.Current.HideWhenIdle);
 
     private void UpdateVisibility()
     {

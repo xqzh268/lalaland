@@ -56,8 +56,8 @@ public static partial class LrcParser
         }
     }
 
-    /// <summary>Parses LRC text, optionally merging a translation LRC by timestamp.</summary>
-    public static Lyrics Parse(string? lrc, string? translationLrc, string source)
+    /// <summary>Parses LRC text, optionally merging translation and romaji LRCs by timestamp.</summary>
+    public static Lyrics Parse(string? lrc, string? translationLrc, string source, string? romajiLrc = null)
     {
         var lines = ParseLines(lrc);
         if (lines.Count == 0)
@@ -72,24 +72,30 @@ public static partial class LrcParser
             return plain.Count == 0 ? Lyrics.Empty : new Lyrics(plain, false, source);
         }
 
-        if (!string.IsNullOrWhiteSpace(translationLrc))
-        {
-            var translations = ParseLines(translationLrc);
-            var used = new HashSet<int>();
-            for (int i = 0; i < lines.Count; i++)
-            {
-                var match = translations.Select((line, index) => (Line: line, Index: index, Delta: (line.Time - lines[i].Time).Duration()))
-                    .Where(t => !used.Contains(t.Index) && t.Delta <= TimeSpan.FromMilliseconds(400) && t.Line.Text.Length > 0)
-                    .OrderBy(t => t.Delta).FirstOrDefault();
-                if (match.Line is not null && match.Line.Text != lines[i].Text)
-                {
-                    used.Add(match.Index);
-                    lines[i] = lines[i] with { Translation = match.Line.Text };
-                }
-            }
-        }
+        AttachSecondary(lines, translationLrc, TimeSpan.FromMilliseconds(400), (line, text) => line with { Translation = text });
+        AttachSecondary(lines, romajiLrc, TimeSpan.FromMilliseconds(400), (line, text) => line with { Romaji = text });
 
         return new Lyrics(lines, true, source);
+    }
+
+    internal static void AttachSecondary(List<LyricLine> lines, string? secondaryLrc, TimeSpan tolerance,
+        Func<LyricLine, string, LyricLine> apply)
+    {
+        if (string.IsNullOrWhiteSpace(secondaryLrc))
+            return;
+        var secondary = ParseLines(secondaryLrc);
+        var used = new HashSet<int>();
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var match = secondary.Select((line, index) => (Line: line, Index: index, Delta: (line.Time - lines[i].Time).Duration()))
+                .Where(t => !used.Contains(t.Index) && t.Delta <= tolerance && t.Line.Text.Length > 0)
+                .OrderBy(t => t.Delta).FirstOrDefault();
+            if (match.Line is not null && match.Line.Text != lines[i].Text)
+            {
+                used.Add(match.Index);
+                lines[i] = apply(lines[i], match.Line.Text);
+            }
+        }
     }
 
     private static List<LyricLine> ParseLines(string? lrc)

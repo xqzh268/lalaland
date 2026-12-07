@@ -141,4 +141,27 @@ public sealed partial class LyricsService
             return double.NegativeInfinity;
         return score;
     }
+
+    private static double RelaxedScore(string query, TrackInfo track, string title, string artist, TimeSpan duration)
+    {
+        var normQuery = Normalize(query);
+        var normTitle = Normalize(title);
+        var normArtist = Normalize(artist);
+        if (normTitle.Length == 0) return double.NegativeInfinity;
+
+        double score = 1.0;
+        if (normTitle == normQuery || normTitle == Normalize(track.Title)) score += 3.0;
+        else if (normTitle.Contains(normQuery, StringComparison.Ordinal) || normQuery.Contains(normTitle, StringComparison.Ordinal)) score += 1.5;
+
+        if (!string.IsNullOrWhiteSpace(track.Artist) && ArtistMatches(track.Artist, artist)) score += 1.5;
+        else if (normQuery.Length > 0 && normArtist.Length > 0 && normQuery.Contains(normArtist, StringComparison.Ordinal)) score += 1.0;
+
+        if (track.Duration.TotalSeconds > 0 && duration.TotalSeconds > 0)
+        {
+            var delta = Math.Abs((track.Duration - duration).TotalSeconds);
+            if (delta <= 3) score += 1.5;
+            else if (delta <= 10) score += 0.8;
+        }
+        return score;
+    }
 }

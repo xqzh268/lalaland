@@ -21,6 +21,8 @@ public sealed partial class IslandWindow
     private const double MorphLeadMs = 160; // grow this long before a longer line appears
 
     private readonly TextFitter _fitter = new();
+    private readonly TextBlock _subProbe = new() { FontSize = 11.5, TextWrapping = TextWrapping.NoWrap };
+    private LyricTypography _subTypography = new();
     private double _collapsedW = 320;
     private double _collapsedH = CollapsedHeight;
     private DispatcherQueueTimer _morphTimer = null!;
@@ -44,7 +46,11 @@ public sealed partial class IslandWindow
     };
 
     /// <summary>Tallest collapsed pill possible with the current settings (used for the fixed hit region).</summary>
-    private double CollapsedMaxHeight => FitEnabled && _settings.Current.CollapsedTwoLineLyrics ? CollapsedTwoLineHeight : CollapsedHeight;
+    private double CollapsedMaxHeight =>
+        Style != CollapsedStyle.CoverAndControls &&
+        ((FitEnabled && _settings.Current.CollapsedTwoLineLyrics) || _settings.Current.CollapsedShowTranslation)
+            ? CollapsedTwoLineHeight
+            : CollapsedHeight;
 
     private double MinCollapsedWidth => Style == CollapsedStyle.LyricOnly ? 120 : 150;
 
@@ -59,19 +65,36 @@ public sealed partial class IslandWindow
         ConfigureFitter();
     }
 
-    /// <summary>Must match the ticker's typography (SemiBold 13.5 in the lyric font).</summary>
+    /// <summary>Must match the ticker's typography (SemiBold 13.5 by default in the lyric font).</summary>
     private void ConfigureFitter()
     {
         var s = _settings.Current;
-        _fitter.Configure(LyricTypography.Family(s.LyricChineseFontFamily ?? s.LyricFontFamily),
-            LyricTypography.Family(s.LyricEnglishFontFamily ?? s.LyricFontFamily), 13.5, FontWeights.SemiBold);
+        double collapsedSize = Math.Clamp(13.5 + (Math.Clamp(s.LyricFontSize, 12, 28) - 18) * 0.35, 11, 17);
+        var chinese = LyricTypography.Family(s.LyricChineseFontFamily ?? s.LyricFontFamily);
+        var english = LyricTypography.Family(s.LyricEnglishFontFamily ?? s.LyricFontFamily);
+        _fitter.Configure(chinese, english, collapsedSize, FontWeights.SemiBold);
+        _subTypography = new LyricTypography(chinese, english);
     }
 
-    private TextFitter.Fit FitFor(string text) => FitWithTokens(text).Fit;
+    private double MeasureSecondaryWidth(string subText)
+    {
+        _subTypography.Apply(_subProbe, subText);
+        _subProbe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        return _subProbe.DesiredSize.Width;
+    }
 
-    private (TextFitter.Fit Fit, List<Token> Tokens) FitWithTokens(string text)
+    private TextFitter.Fit FitFor(string text, string? subText = null) => FitWithTokens(text, subText).Fit;
+
+    private (TextFitter.Fit Fit, List<Token> Tokens) FitWithTokens(string text, string? subText = null)
     {
         double maxText = CollapsedMaxWidth - CollapsedChrome;
+        if (!string.IsNullOrWhiteSpace(subText) && Style != CollapsedStyle.CoverAndControls)
+        {
+            var (mainFit, mainTokens) = _fitter.Get(text, maxText, allowTwoLines: false);
+            double subWidth = Math.Min(maxText, MeasureSecondaryWidth(subText));
+            double width = FitEnabled ? Math.Max(mainFit.Width, Math.Ceiling(subWidth) + 1) : maxText;
+            return (new TextFitter.Fit(width, TwoLines: true, BreakAt: -1, VisibleCount: mainFit.VisibleCount), mainTokens);
+        }
         if (FitEnabled)
             return _fitter.Get(text, maxText, _settings.Current.CollapsedTwoLineLyrics);
         // Fixed width: single line, ellipsis if needed.
@@ -82,7 +105,7 @@ public sealed partial class IslandWindow
     private (double Width, double Height) CollapsedSizeFor(TextFitter.Fit fit) => FitEnabled
         ? (Math.Clamp(Math.Ceiling(fit.Width + CollapsedChrome), MinCollapsedWidth, CollapsedMaxWidth),
            fit.TwoLines ? CollapsedTwoLineHeight : CollapsedHeight)
-        : (CollapsedMaxWidth, CollapsedHeight);
+        : (CollapsedMaxWidth, fit.TwoLines ? CollapsedTwoLineHeight : CollapsedHeight);
 
     /// <summary>The "prepare" pass: tokenize and measure every lyric line once, right after the lyrics load.</summary>
     private void PrepareLyricFits()
@@ -96,6 +119,15 @@ public sealed partial class IslandWindow
     private string LineDisplayText(int index)
     {
         return _lyrics.Lines[index].DisplayText;
+    }
+
+    private string? LineSecondaryText(int index)
+    {
+        var s = _settings.Current;
+        if (!s.CollapsedShowTranslation || Style == CollapsedStyle.CoverAndControls || index < 0 || index >= _lyrics.Lines.Count)
+            return null;
+        var line = _lyrics.Lines[index];
+        return line.IsInterlude ? null : line.SecondaryText(s.ShowTranslation, s.ShowRomaji);
     }
 
     /// <summary>
@@ -146,10 +178,12 @@ public sealed partial class IslandWindow
     {
         _morphTimer.Stop();
         _pendingMorph = null;
-        if (!FitEnabled || _state != IslandState.Collapsed || Style == CollapsedStyle.CoverAndControls || nextIndex >= _lyrics.Lines.Count)
+        if (_state != IslandState.Collapsed || Style == CollapsedStyle.CoverAndControls || nextIndex >= _lyrics.Lines.Count)
+            return;
+        if (!FitEnabled && !_settings.Current.CollapsedShowTranslation)
             return;
 
-        var fit = FitFor(LineDisplayText(nextIndex));
+        var fit = FitFor(LineDisplayText(nextIndex), LineSecondaryText(nextIndex));
         var (w, h) = CollapsedSizeFor(fit);
         bool grows = w > _collapsedW + 0.5 || h > _collapsedH;
         if (!grows || wait.TotalMilliseconds <= MorphLeadMs + 60)

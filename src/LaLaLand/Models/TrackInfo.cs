@@ -16,12 +16,26 @@ public sealed record TrackInfo(
 /// <summary>A timed word (or character, for CJK) inside a word-synced lyric line.</summary>
 public sealed record LyricWord(TimeSpan Start, TimeSpan Duration, string Text);
 
-public sealed record LyricLine(TimeSpan Time, string Text, string? Translation, IReadOnlyList<LyricWord>? Words = null)
+public sealed record LyricLine(TimeSpan Time, string Text, string? Translation, IReadOnlyList<LyricWord>? Words = null, string? Romaji = null)
 {
     /// <summary>Empty or symbol-only lines ("……", "-----") mark instrumental breaks.</summary>
     public bool IsInterlude => !Text.Any(char.IsLetterOrDigit);
 
     public string DisplayText => IsInterlude ? "♪" : Text;
+
+    public string? SecondaryText(bool showTranslation, bool showRomaji)
+    {
+        string? trans = showTranslation && !string.IsNullOrWhiteSpace(Translation) ? Translation.Trim() : null;
+        string? romaji = showRomaji && !string.IsNullOrWhiteSpace(Romaji) ? Romaji.Trim() : null;
+        return (romaji, trans) switch
+        {
+            (not null, not null) when !romaji.Equals(trans, StringComparison.OrdinalIgnoreCase) => $"{romaji} · {trans}",
+            (not null, not null) => trans,
+            (not null, null) => romaji,
+            (null, not null) => trans,
+            _ => null,
+        };
+    }
 
     /// <summary>
     /// Start/end time of every character of <see cref="DisplayText"/>. Word-synced lines spread each word's
@@ -75,6 +89,7 @@ public sealed class Lyrics
     public IReadOnlyList<LyricLine> Lines { get; }
     public bool IsSynced { get; }
     public bool HasWordTiming => Lines.Any(l => l.Words is { Count: > 0 });
+    public bool HasRomaji => Lines.Any(l => !string.IsNullOrWhiteSpace(l.Romaji));
     public string Source { get; }
     public LyricsMatchInfo? Match { get; }
     public bool IsEmpty => Lines.Count == 0;

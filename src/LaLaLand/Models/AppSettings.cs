@@ -75,9 +75,14 @@ public enum HotkeyAction
     VolumeUp,
     VolumeDown,
     ToggleMute,
+    ToggleClickThrough,
+    LyricOffsetAdvance,
+    LyricOffsetDelay,
 }
 
 public enum LyricColorMode { Album, Custom }
+
+public enum IslandTheme { Dark, Light }
 
 public sealed record HotkeyBinding(uint Modifiers, uint Key)
 {
@@ -96,6 +101,7 @@ public sealed class AppSettings
     // Appearance
     public CollapsedStyle CollapsedStyle { get; set; } = CollapsedStyle.CoverAndLyric;
     public IslandMaterial Material { get; set; } = IslandMaterial.Acrylic;
+    public IslandTheme Theme { get; set; } = IslandTheme.Dark;
     /// <summary>Colour used by the solid material (#AARRGGBB).</summary>
     public string SolidColor { get; set; } = "#FF000000";
     /// <summary>Corner radius of the expanded island in DIPs; the collapsed pill uses min(radius, height / 2).</summary>
@@ -118,6 +124,8 @@ public sealed class AppSettings
     public bool FitCollapsedToLyrics { get; set; } = true;
     /// <summary>Let over-long lines wrap into a two-line pill; otherwise they stay on one line with an ellipsis.</summary>
     public bool CollapsedTwoLineLyrics { get; set; } = true;
+    /// <summary>Show translation / romaji on a second line inside the collapsed pill when available.</summary>
+    public bool CollapsedShowTranslation { get; set; }
     /// <summary>Width of the expanded card and lyrics in DIPs (340 – 600).</summary>
     public double ExpandedWidth { get; set; } = 400;
     /// <summary>Legacy font setting, retained to migrate older settings files.</summary>
@@ -133,6 +141,10 @@ public sealed class AppSettings
     public double LyricGradientStrength { get; set; } = 1;
     /// <summary>Shared foreground opacity, multiplied by karaoke and line emphasis.</summary>
     public double LyricOpacity { get; set; } = 1;
+    /// <summary>Main lyric font size in DIPs (12 – 28).</summary>
+    public double LyricFontSize { get; set; } = 18;
+    /// <summary>Expanded lyrics panel height in DIPs (160 – 420).</summary>
+    public double LyricsPanelHeight { get; set; } = 236;
 
     // Behaviour
     public int HoverExpandDelayMs { get; set; } = 120;
@@ -140,6 +152,7 @@ public sealed class AppSettings
     public bool PeekOnTrackChange { get; set; }
     public bool HideWhenIdle { get; set; } = true;
     public bool ClickToShowLyrics { get; set; } = true;
+    public bool ClickThroughLocked { get; set; }
     public bool TopmostGuard { get; set; } = true;
     /// <summary>Hide (and stop touching the z-order) while an exclusive full-screen app runs on the same display.</summary>
     public bool YieldToExclusiveFullscreen { get; set; } = true;
@@ -163,10 +176,74 @@ public sealed class AppSettings
     // Lyrics
     public bool LyricsEnabled { get; set; } = true;
     public bool ShowTranslation { get; set; } = true;
+    public bool ShowRomaji { get; set; }
+    public bool EnableNeteaseLyrics { get; set; } = true;
+    public bool EnableQqMusicLyrics { get; set; } = true;
+    public bool EnableLrclibLyrics { get; set; } = true;
+    public bool EnableKugouLyrics { get; set; } = true;
+    public Services.LyricPreference LyricPreference { get; set; } = Services.LyricPreference.Balanced;
     public int LyricOffsetMs { get; set; }
     public Dictionary<string, LyricCalibration> SongLyricCalibrations { get; set; } = new();
 
     public Dictionary<HotkeyAction, HotkeyBinding?> Hotkeys { get; set; } = DefaultHotkeys();
+
+    public void CopyFrom(AppSettings source)
+    {
+        Position = source.Position;
+        DisplayIndex = source.DisplayIndex;
+        OffsetX = source.OffsetX;
+        OffsetY = source.OffsetY;
+        CollapsedStyle = source.CollapsedStyle;
+        Material = source.Material;
+        Theme = source.Theme;
+        SolidColor = source.SolidColor;
+        CornerRadius = source.CornerRadius;
+        BackdropDim = source.BackdropDim;
+        ShowVisualizer = source.ShowVisualizer;
+        DropletEffect = source.DropletEffect;
+        LyricFlowAroundCover = source.LyricFlowAroundCover;
+        WordSweep = source.WordSweep;
+        Scale = source.Scale;
+        CollapsedWidth = source.CollapsedWidth;
+        FitCollapsedToLyrics = source.FitCollapsedToLyrics;
+        CollapsedTwoLineLyrics = source.CollapsedTwoLineLyrics;
+        CollapsedShowTranslation = source.CollapsedShowTranslation;
+        ExpandedWidth = source.ExpandedWidth;
+        LyricFontFamily = source.LyricFontFamily;
+        LyricChineseFontFamily = source.LyricChineseFontFamily;
+        LyricEnglishFontFamily = source.LyricEnglishFontFamily;
+        LyricFontColor = source.LyricFontColor;
+        LyricColorMode = source.LyricColorMode;
+        LyricGradientStrength = source.LyricGradientStrength;
+        LyricOpacity = source.LyricOpacity;
+        LyricFontSize = source.LyricFontSize;
+        LyricsPanelHeight = source.LyricsPanelHeight;
+        HoverExpandDelayMs = source.HoverExpandDelayMs;
+        CollapseDelayMs = source.CollapseDelayMs;
+        PeekOnTrackChange = source.PeekOnTrackChange;
+        HideWhenIdle = source.HideWhenIdle;
+        ClickToShowLyrics = source.ClickToShowLyrics;
+        ClickThroughLocked = source.ClickThroughLocked;
+        TopmostGuard = source.TopmostGuard;
+        YieldToExclusiveFullscreen = source.YieldToExclusiveFullscreen;
+        GamePresentation = source.GamePresentation;
+        IsIslandVisible = source.IsIslandVisible;
+        AutoCheckUpdates = source.AutoCheckUpdates;
+        Source = source.Source;
+        PlayerVolume = source.PlayerVolume;
+        VolumeStep = source.VolumeStep;
+        LyricsEnabled = source.LyricsEnabled;
+        ShowTranslation = source.ShowTranslation;
+        ShowRomaji = source.ShowRomaji;
+        EnableNeteaseLyrics = source.EnableNeteaseLyrics;
+        EnableQqMusicLyrics = source.EnableQqMusicLyrics;
+        EnableLrclibLyrics = source.EnableLrclibLyrics;
+        EnableKugouLyrics = source.EnableKugouLyrics;
+        LyricPreference = source.LyricPreference;
+        LyricOffsetMs = source.LyricOffsetMs;
+        SongLyricCalibrations = new(source.SongLyricCalibrations);
+        Hotkeys = new(source.Hotkeys);
+    }
 
     public static Dictionary<HotkeyAction, HotkeyBinding?> DefaultHotkeys()
     {

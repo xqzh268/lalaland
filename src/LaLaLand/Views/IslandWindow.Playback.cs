@@ -28,8 +28,12 @@ public sealed partial class IslandWindow
     private static readonly Color FavoriteColor = Color.FromArgb(255, 255, 77, 109);
 
     private readonly SolidColorBrush _accentBrush = new(DefaultAccent);
+    private Color _rawAccent = DefaultAccent;
     private DispatcherQueueTimer _lyricTimer = null!;
     private DispatcherQueueTimer _clockTimer = null!;
+    private DispatcherQueueTimer _offsetToastTimer = null!;
+    private bool _pointerInLyrics;
+    private bool _offsetToastVisible;
     private CancellationTokenSource? _lyricsCts;
     private string? _lyricLookupTrackKey;
     private TimeSpan _lyricLookupDuration;
@@ -37,11 +41,15 @@ public sealed partial class IslandWindow
     private int _lyricIndex = -2;
     private bool _tickerFlip;
     private string _tickerText = "";
+    private string? _tickerSubText;
     private bool _backdropFlip;
     private bool? _isFavorite;
     private bool _lastShowTranslation;
+    private bool _lastShowRomaji;
+    private bool _lastCollapsedShowTranslation;
     private bool _lastLyricsEnabled = true;
     private string? _appliedChineseLyricFont, _appliedEnglishLyricFont, _appliedLyricColor;
+    private double _appliedLyricFontSize = 18;
 
     private void InitPlayback()
     {
@@ -49,6 +57,8 @@ public sealed partial class IslandWindow
         _clockTimer = _dispatcher.CreateTimer();
         _clockTimer.Interval = TimeSpan.FromSeconds(1);
         _clockTimer.Tick += (_, _) => UpdateClock();
+        _offsetToastTimer = CreateTimer(HideOffsetToast);
+        _offsetToastTimer.Interval = TimeSpan.FromMilliseconds(1600);
 
         ProgressBar.FillBrush = _accentBrush;
         ProgressBar.Scrubbing += OnProgressScrubbing;
@@ -64,21 +74,27 @@ public sealed partial class IslandWindow
         foreach (var bar in MiniVisualizer.Children.OfType<Microsoft.UI.Xaml.Shapes.Rectangle>())
             bar.Fill = _accentBrush;
 
-        Anim.EnableTranslation(TickerA);
-        Anim.EnableTranslation(TickerB);
-        Anim.Visual(TickerB).Opacity = 0;
+        Anim.EnableTranslation(TickerSlotA);
+        Anim.EnableTranslation(TickerSlotB);
+        Anim.Visual(TickerSlotB).Opacity = 0;
         Anim.Visual(BackdropA).Opacity = 0;
         Anim.Visual(BackdropB).Opacity = 0;
 
         _media.TrackChanged += OnTrackChanged;
+        _media.WorkerFaultChanged += OnTrackChanged;
+        _media.SessionChanged += OnSessionChanged;
         _media.ArtworkChanged += OnArtworkChanged;
         _media.PlaybackStateChanged += OnPlaybackStateChanged;
         _media.TimelineChanged += OnTimelineChanged;
         _lyricsService.Changed += OnLyricsChanged;
         LyricsView.LineTapped += SeekLyricLine;
+        LyricsView.RefreshRequested += () => { if (_media.Track is { } t) _lyricsService.Refresh(t); };
+        LyricsView.ManageLyricsRequested += () => OpenSettingsRequested?.Invoke(4, "search");
         LyricFlow.LineTapped += SeekLyricLine;
 
         _lastShowTranslation = _settings.Current.ShowTranslation;
+        _lastShowRomaji = _settings.Current.ShowRomaji;
+        _lastCollapsedShowTranslation = _settings.Current.CollapsedShowTranslation;
         _lastLyricsEnabled = _settings.Current.LyricsEnabled;
         OnTrackChanged();
         // Monitoring may have resumed before this replacement window was constructed.
@@ -102,11 +118,6 @@ public sealed partial class IslandWindow
         UpdateProgress();
         if (expanded)
         {
-            HideVolumeHud();
-            _ = RefreshVolumeAsync();
-        }
-        if (expanded)
-        {
             UpdateClock();
             if (_media.IsPlaying)
                 _clockTimer.Start();
@@ -122,6 +133,11 @@ public sealed partial class IslandWindow
 
         // The flowing lyric view only runs its per-frame loop while it is on screen.
         LyricFlow.SetLive(_state == IslandState.Full);
+        if (_state != IslandState.Full)
+        {
+            _pointerInLyrics = false;
+            UpdateQuickBarVisibility();
+        }
         UpdateVinyl();
 
         // Re-arm the frame clock at the rate this state needs (20 Hz collapsed, 30 Hz expanded).
@@ -134,6 +150,24 @@ public sealed partial class IslandWindow
 
     // ---------------------------------------------------------------- settings
 
+    private bool IsLightContent
+    {
+        get
+        {
+            var s = _settings.Current;
+            if (s.Material == IslandMaterial.AlbumGlow)
+                return false;
+            if (s.Material == IslandMaterial.Solid)
+            {
+                var c = s.Theme == IslandTheme.Light && s.SolidColor.Equals("#FF000000", StringComparison.OrdinalIgnoreCase)
+                    ? Color.FromArgb(255, 242, 242, 247)
+                    : ParseColor(s.SolidColor);
+                return (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) > 150;
+            }
+            return s.Theme == IslandTheme.Light;
+        }
+    }
+
     /// <summary>
     /// Material recipes. Glass materials sit on top of the system-blurred desktop (see <see cref="Interop.IslandBackdrop"/>):
     /// tint for legibility, optional frost and grain, and size-aware composition highlights (sheen + rim).
@@ -143,20 +177,28 @@ public sealed partial class IslandWindow
         var s = _settings.Current;
         var material = s.Material;
         double dim = Math.Clamp(s.BackdropDim, 0, 0.85);
+        bool lightTheme = s.Theme == IslandTheme.Light;
+        bool lightContent = IsLightContent;
 
         bool glass = material is IslandMaterial.Acrylic or IslandMaterial.Frosted or IslandMaterial.LiquidGlass;
         // Game mode: no live blur (DWM would re-blur the moving game every frame); glass turns into a static dark tint.
         _backdrop.BlurEnabled = glass && !LightweightMode;
         BaseFill.Visibility = material is IslandMaterial.Solid or IslandMaterial.AlbumGlow ? Visibility.Visible : Visibility.Collapsed;
-        BaseFill.Fill = new SolidColorBrush(material == IslandMaterial.Solid ? ParseColor(s.SolidColor) : Microsoft.UI.Colors.Black);
+        Color solidFill = ParseColor(s.SolidColor);
+        if (material == IslandMaterial.Solid && lightTheme && s.SolidColor.Equals("#FF000000", StringComparison.OrdinalIgnoreCase))
+            solidFill = Color.FromArgb(255, 242, 242, 247);
+        BaseFill.Fill = new SolidColorBrush(material == IslandMaterial.Solid ? solidFill : Microsoft.UI.Colors.Black);
         BackdropA.Visibility = BackdropB.Visibility = material == IslandMaterial.AlbumGlow ? Visibility.Visible : Visibility.Collapsed;
 
-        (Color tint, double tintOpacity, double frost, double noise) = material switch
+        (Color tint, double tintOpacity, double frost, double noise) = (material, lightTheme) switch
         {
-            IslandMaterial.Acrylic => (Color.FromArgb(255, 28, 28, 32), 0.40 + dim * 0.5, 0.0, 0.03),
-            IslandMaterial.Frosted => (Color.FromArgb(255, 16, 16, 20), 0.12 + dim * 0.5, 0.13, 0.07),
-            IslandMaterial.LiquidGlass => (Color.FromArgb(255, 0, 0, 0), dim * 0.55, 0.02, 0.0),
-            IslandMaterial.AlbumGlow => (Color.FromArgb(255, 0, 0, 0), dim, 0.0, 0.025),
+            (IslandMaterial.Acrylic, true) => (Color.FromArgb(255, 244, 244, 248), 0.58 + dim * 0.32, 0.0, 0.025),
+            (IslandMaterial.Frosted, true) => (Color.FromArgb(255, 248, 248, 252), 0.45 + dim * 0.40, 0.16, 0.05),
+            (IslandMaterial.LiquidGlass, true) => (Color.FromArgb(255, 255, 255, 255), 0.24 + dim * 0.45, 0.06, 0.0),
+            (IslandMaterial.Acrylic, false) => (Color.FromArgb(255, 28, 28, 32), 0.40 + dim * 0.5, 0.0, 0.03),
+            (IslandMaterial.Frosted, false) => (Color.FromArgb(255, 16, 16, 20), 0.12 + dim * 0.5, 0.13, 0.07),
+            (IslandMaterial.LiquidGlass, false) => (Color.FromArgb(255, 0, 0, 0), dim * 0.55, 0.02, 0.0),
+            (IslandMaterial.AlbumGlow, _) => (Color.FromArgb(255, 0, 0, 0), dim, 0.0, 0.025),
             _ => (Color.FromArgb(255, 0, 0, 0), 0.0, 0.0, 0.0),
         };
         Tint.Fill = new SolidColorBrush(tint);
@@ -170,34 +212,78 @@ public sealed partial class IslandWindow
         var c = _compositor;
         var (start, end) = (new System.Numerics.Vector2(0, 0), new System.Numerics.Vector2(0, 1));
         var diagonal = (new System.Numerics.Vector2(0, 0), new System.Numerics.Vector2(1, 1));
-        (_edgeShape.StrokeBrush, _edgeShape.StrokeThickness) = material switch
+        if (lightContent)
         {
-            IslandMaterial.Acrylic => (Gradient(start, end, (0f, 0x30), (0.5f, 0x10), (1f, 0x18)), 1f),
-            IslandMaterial.Frosted => (Gradient(start, end, (0f, 0x58), (0.5f, 0x22), (1f, 0x32)), 1f),
-            IslandMaterial.LiquidGlass => (Gradient(diagonal.Item1, diagonal.Item2, (0f, 0xC0), (0.3f, 0x24), (0.7f, 0x14), (1f, 0x80)), 1.4f),
-            IslandMaterial.AlbumGlow => (Gradient(start, end, (0f, 0x3A), (0.5f, 0x12), (1f, 0x1C)), 1f),
-            _ => (Gradient(start, end, (0f, 0x1E), (1f, 0x0C)), 1f),
-        };
-        _sheenShape.FillBrush = material switch
+            (_edgeShape.StrokeBrush, _edgeShape.StrokeThickness) = material switch
+            {
+                IslandMaterial.LiquidGlass => (Gradient(diagonal.Item1, diagonal.Item2, Color.FromArgb(0xD8, 255, 255, 255), (0f, 0xD8), (0.5f, 0x30), (1f, 0x90)), 1.4f),
+                _ => (Gradient(start, end, Color.FromArgb(0x28, 0, 0, 0), (0f, 0x28), (1f, 0x18)), 1f),
+            };
+            _sheenShape.FillBrush = Gradient(start, end, Microsoft.UI.Colors.White, (0f, 0x38), (0.4f, 0x00));
+        }
+        else
         {
-            IslandMaterial.Acrylic => Gradient(start, end, (0f, 0x0E), (0.4f, 0x00)),
-            IslandMaterial.Frosted => Gradient(start, end, (0f, 0x1C), (0.5f, 0x06), (1f, 0x00)),
-            // Bright upper lens highlight, clear middle, faint caustic along the bottom edge
-            IslandMaterial.LiquidGlass => Gradient(start, end, (0f, 0x2C), (0.16f, 0x0A), (0.55f, 0x00), (0.9f, 0x06), (1f, 0x18)),
-            IslandMaterial.AlbumGlow => Gradient(start, end, (0f, 0x14), (0.35f, 0x00)),
-            _ => Gradient(start, end, (0f, 0x08), (0.3f, 0x00)),
-        };
+            (_edgeShape.StrokeBrush, _edgeShape.StrokeThickness) = material switch
+            {
+                IslandMaterial.Acrylic => (Gradient(start, end, Microsoft.UI.Colors.White, (0f, 0x30), (0.5f, 0x10), (1f, 0x18)), 1f),
+                IslandMaterial.Frosted => (Gradient(start, end, Microsoft.UI.Colors.White, (0f, 0x58), (0.5f, 0x22), (1f, 0x32)), 1f),
+                IslandMaterial.LiquidGlass => (Gradient(diagonal.Item1, diagonal.Item2, Microsoft.UI.Colors.White, (0f, 0xC0), (0.3f, 0x24), (0.7f, 0x14), (1f, 0x80)), 1.4f),
+                IslandMaterial.AlbumGlow => (Gradient(start, end, Microsoft.UI.Colors.White, (0f, 0x3A), (0.5f, 0x12), (1f, 0x1C)), 1f),
+                _ => (Gradient(start, end, Microsoft.UI.Colors.White, (0f, 0x1E), (1f, 0x0C)), 1f),
+            };
+            _sheenShape.FillBrush = material switch
+            {
+                IslandMaterial.Acrylic => Gradient(start, end, Microsoft.UI.Colors.White, (0f, 0x0E), (0.4f, 0x00)),
+                IslandMaterial.Frosted => Gradient(start, end, Microsoft.UI.Colors.White, (0f, 0x1C), (0.5f, 0x06), (1f, 0x00)),
+                // Bright upper lens highlight, clear middle, faint caustic along the bottom edge
+                IslandMaterial.LiquidGlass => Gradient(start, end, Microsoft.UI.Colors.White, (0f, 0x2C), (0.16f, 0x0A), (0.55f, 0x00), (0.9f, 0x06), (1f, 0x18)),
+                IslandMaterial.AlbumGlow => Gradient(start, end, Microsoft.UI.Colors.White, (0f, 0x14), (0.35f, 0x00)),
+                _ => Gradient(start, end, Microsoft.UI.Colors.White, (0f, 0x08), (0.3f, 0x00)),
+            };
+        }
+
+        ApplyThemeChrome(lightContent);
 
         Microsoft.UI.Composition.CompositionLinearGradientBrush Gradient(
-            System.Numerics.Vector2 from, System.Numerics.Vector2 to, params (float Offset, byte Alpha)[] stops)
+            System.Numerics.Vector2 from, System.Numerics.Vector2 to, Color baseColor, params (float Offset, byte Alpha)[] stops)
         {
             var brush = c.CreateLinearGradientBrush();
             brush.StartPoint = from;
             brush.EndPoint = to;
             foreach (var (offset, alpha) in stops)
-                brush.ColorStops.Add(c.CreateColorGradientStop(offset, Color.FromArgb(alpha, 255, 255, 255)));
+                brush.ColorStops.Add(c.CreateColorGradientStop(offset, Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B)));
             return brush;
         }
+    }
+
+    private void ApplyThemeChrome(bool light)
+    {
+        Root.RequestedTheme = light ? ElementTheme.Light : ElementTheme.Dark;
+        var primary = new SolidColorBrush(light ? Color.FromArgb(255, 24, 24, 28) : Microsoft.UI.Colors.White);
+        var btnStyle = (Style)Application.Current.Resources[light ? "IslandIconButtonLightStyle" : "IslandIconButtonStyle"];
+        foreach (var btn in new[] { MiniPrevButton, MiniPlayButton, MiniNextButton, PinButton, FavoriteButton, LyricsButton,
+                     ShuffleButton, PrevButton, PlayButton, NextButton, RepeatButton, OpenPlayerButton, MuteButton, LyricDelayButton, LyricAdvanceButton })
+            btn.Style = btnStyle;
+
+        TitleText.Foreground = ArtistText.Foreground = SourceText.Foreground =
+            ElapsedText.Foreground = RemainingText.Foreground = VolumeText.Foreground =
+            HudText.Foreground = HudGlyph.Foreground = LyricOffsetToast.Foreground = primary;
+
+        HudTrack.Fill = new SolidColorBrush(light ? Color.FromArgb(0x24, 0, 0, 0) : Color.FromArgb(0x2E, 255, 255, 255));
+        var volFill = new SolidColorBrush(light ? Color.FromArgb(0xD9, 24, 24, 28) : Color.FromArgb(0xE6, 255, 255, 255));
+        HudFill.Fill = volFill;
+        VolumeBar.FillBrush = volFill;
+        ProgressBar.SetTheme(light);
+        VolumeBar.SetTheme(light);
+        LyricFlow.SetLightTheme(light);
+
+        LyricQuickBar.Background = new SolidColorBrush(light ? Color.FromArgb(0xD8, 244, 244, 248) : Color.FromArgb(0xB8, 22, 22, 26));
+        LyricQuickBar.BorderBrush = new SolidColorBrush(light ? Color.FromArgb(0x24, 0, 0, 0) : Color.FromArgb(0x26, 255, 255, 255));
+
+        AnimateAccent(_rawAccent);
+        PinGlyph.Foreground = _lyricsPinned ? _accentBrush : primary;
+        UpdateFavoriteGlyph(pop: false);
+        UpdateTransportCapabilities();
     }
 
     private static Color ParseColor(string hex)
@@ -242,11 +328,15 @@ public sealed partial class IslandWindow
         MiniControls.Visibility = style == CollapsedStyle.CoverAndControls ? Visibility.Visible : Visibility.Collapsed;
         CollapsedLayer.Padding = style == CollapsedStyle.LyricOnly ? new Thickness(18, 0, 18, 0) : new Thickness(6, 0, 12, 0);
         // Tickers have exact per-line widths; pin them so a wider outgoing line can't re-centre the incoming one.
+        bool lyricOnly = style == CollapsedStyle.LyricOnly;
         TickerA.HorizontalAlignment = TickerB.HorizontalAlignment =
-            style == CollapsedStyle.LyricOnly ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+            TickerSubA.HorizontalAlignment = TickerSubB.HorizontalAlignment =
+            TickerSlotA.HorizontalAlignment = TickerSlotB.HorizontalAlignment =
+            lyricOnly ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        TickerSubA.TextAlignment = TickerSubB.TextAlignment =
+            lyricOnly ? TextAlignment.Center : TextAlignment.Left;
 
         // Lyric-only text is centred across the whole pill; otherwise it follows the cover.
-        bool lyricOnly = style == CollapsedStyle.LyricOnly;
         foreach (var element in new FrameworkElement[] { TickerHost, VolumeHud })
         {
             Grid.SetColumn(element, lyricOnly ? 0 : 1);
@@ -277,16 +367,18 @@ public sealed partial class IslandWindow
 
         string chineseFont = s.LyricChineseFontFamily ?? s.LyricFontFamily;
         string englishFont = s.LyricEnglishFontFamily ?? s.LyricFontFamily;
+        double fontSize = Math.Clamp(s.LyricFontSize, 12, 28);
         ApplyLyricForeground();
         // Measurement and every renderer share the same script-aware fonts.
-        if (chineseFont != _appliedChineseLyricFont || englishFont != _appliedEnglishLyricFont)
+        if (chineseFont != _appliedChineseLyricFont || englishFont != _appliedEnglishLyricFont || Math.Abs(fontSize - _appliedLyricFontSize) > 0.01)
         {
             _appliedChineseLyricFont = chineseFont;
             _appliedEnglishLyricFont = englishFont;
+            _appliedLyricFontSize = fontSize;
             var chinese = LyricTypography.Family(chineseFont);
             var english = LyricTypography.Family(englishFont);
-            LyricsView.SetFonts(chinese, english);
-            LyricFlow.SetFonts(chinese, english);
+            LyricsView.SetFonts(chinese, english, fontSize);
+            LyricFlow.SetFonts(chinese, english, fontSize);
             LyricFlow.SyncSweep(LyricClock, _media.IsPlaying);
             ConfigureFitter();
             PrepareLyricFits();
@@ -296,18 +388,30 @@ public sealed partial class IslandWindow
         if (s.LyricsEnabled != _lastLyricsEnabled)
         {
             _lastLyricsEnabled = s.LyricsEnabled;
+            _lastShowTranslation = s.ShowTranslation;
+            _lastShowRomaji = s.ShowRomaji;
+            _lastCollapsedShowTranslation = s.CollapsedShowTranslation;
             if (!s.LyricsEnabled && _state == IslandState.Full)
                 GoTo(IslandState.Expanded);
             LoadLyrics(_media.Track);
         }
-        else if (s.ShowTranslation != _lastShowTranslation)
+        else if (s.ShowTranslation != _lastShowTranslation || s.ShowRomaji != _lastShowRomaji)
         {
             _lastShowTranslation = s.ShowTranslation;
+            _lastShowRomaji = s.ShowRomaji;
+            _lastCollapsedShowTranslation = s.CollapsedShowTranslation;
             if (!_lyrics.IsEmpty)
             {
                 ShowLyricsContent();
                 _lyricIndex = -2;
             }
+            UpdateTicker(animate: false, force: true);
+        }
+        else if (s.CollapsedShowTranslation != _lastCollapsedShowTranslation)
+        {
+            _lastCollapsedShowTranslation = s.CollapsedShowTranslation;
+            UpdateMotionAnchor();
+            UpdateTicker(animate: false, force: true);
         }
         SyncLyrics();
     }
@@ -318,9 +422,26 @@ public sealed partial class IslandWindow
     {
         if (_allowClose)
             return;
+        if (_media.IsWorkerFaulted)
+        {
+            TitleText.Text = "媒体监听已断开";
+            ArtistText.Text = "右键托盘可重新连接";
+            ToolTipService.SetToolTip(TitleText, TitleText.Text);
+            ToolTipService.SetToolTip(ArtistText, ArtistText.Text);
+            SourceText.Text = "";
+            FavoriteButton.Visibility = Visibility.Collapsed;
+            LoadLyrics(null);
+            UpdateVisibility();
+            UpdateAudioActivity();
+            UpdateTicker(animate: true, force: true);
+            UpdateClock();
+            return;
+        }
         var track = _media.Track;
         TitleText.Text = track?.Title ?? "未在播放";
         ArtistText.Text = track is null ? "" : string.IsNullOrEmpty(track.Album) ? track.Artist : $"{track.Artist} — {track.Album}";
+        ToolTipService.SetToolTip(TitleText, track?.Title);
+        ToolTipService.SetToolTip(ArtistText, string.IsNullOrEmpty(ArtistText.Text) ? null : ArtistText.Text);
         SourceText.Text = SourceLabel();
 
         _isFavorite = null;
@@ -342,11 +463,21 @@ public sealed partial class IslandWindow
             Peek();
     }
 
+    private void OnSessionChanged()
+    {
+        if (_allowClose) return;
+        SourceText.Text = SourceLabel();
+    }
+
     private void OnPlaybackStateChanged()
     {
         if (_allowClose)
             return;
         PlayGlyph.Glyph = MiniPlayGlyph.Glyph = _media.IsPlaying ? PauseGlyphChar : PlayGlyphChar;
+        ProgressBar.IsHitTestVisible = _media.CanSeek;
+        ProgressBar.Opacity = _media.CanSeek ? 1 : 0.45;
+        ToolTipService.SetToolTip(ProgressBar, _media.CanSeek ? "拖动或点击跳转播放进度" : "当前播放器不支持进度跳转");
+        UpdateTransportCapabilities();
         // Freeze or resume the word sweeps exactly where the music is.
         ApplyTickerSweep();
         LyricFlow.SyncSweep(LyricClock, _media.IsPlaying);
@@ -359,6 +490,38 @@ public sealed partial class IslandWindow
         else
             _clockTimer.Stop();
         UpdateVisualizer();
+    }
+
+    private void UpdateTransportCapabilities()
+    {
+        bool compactVinyl = _vinylOn && ExpandedWidth < 460;
+        bool showShuffle = _media.CanShuffle && !compactVinyl;
+        bool showRepeat = _media.CanRepeat && !compactVinyl;
+        ShuffleButton.Visibility = showShuffle ? Visibility.Visible : Visibility.Collapsed;
+        RepeatButton.Visibility = showRepeat ? Visibility.Visible : Visibility.Collapsed;
+        TransportPanel.Spacing = showShuffle || showRepeat ? 8 : 14;
+
+        bool light = IsLightContent;
+        var neutral = new SolidColorBrush(light ? Color.FromArgb(255, 24, 24, 28) : Microsoft.UI.Colors.White);
+        if (showShuffle)
+        {
+            ShuffleGlyph.Foreground = _media.IsShuffle ? _accentBrush : neutral;
+            ShuffleGlyph.Opacity = _media.IsShuffle ? 1 : 0.55;
+            ToolTipService.SetToolTip(ShuffleButton, _media.IsShuffle ? "关闭随机播放" : "开启随机播放");
+        }
+        if (showRepeat)
+        {
+            RepeatGlyph.Glyph = char.ConvertFromUtf32(_media.RepeatMode == 1 ? 0xE8ED : 0xE8EE);
+            bool active = _media.RepeatMode != 0;
+            RepeatGlyph.Foreground = active ? _accentBrush : neutral;
+            RepeatGlyph.Opacity = active ? 1 : 0.55;
+            ToolTipService.SetToolTip(RepeatButton, _media.RepeatMode switch
+            {
+                1 => "单曲循环（点击关闭）",
+                2 => "列表循环（点击切单曲循环）",
+                _ => "循环关闭（点击开启列表循环）",
+            });
+        }
     }
 
     private void OnTimelineChanged()
@@ -396,7 +559,7 @@ public sealed partial class IslandWindow
 
         try
         {
-            var cover = new BitmapImage { DecodePixelWidth = (int)Math.Ceiling(64 * TotalScale * 1.5) };
+            var cover = new BitmapImage { DecodePixelWidth = (int)Math.Ceiling(144 * TotalScale) };
             using (var stream = new InMemoryRandomAccessStream())
             {
                 await stream.WriteAsync(art.Encoded.AsBuffer());
@@ -434,9 +597,20 @@ public sealed partial class IslandWindow
 
     private void AnimateAccent(Color to)
     {
+        _rawAccent = to;
+        Color effective = to;
+        if (IsLightContent)
+        {
+            double lum = 0.299 * to.R + 0.587 * to.G + 0.114 * to.B;
+            if (lum > 140)
+            {
+                double scale = 125.0 / lum;
+                effective = Color.FromArgb(255, (byte)(to.R * scale), (byte)(to.G * scale), (byte)(to.B * scale));
+            }
+        }
         var animation = new ColorAnimation
         {
-            To = to,
+            To = effective,
             Duration = TimeSpan.FromMilliseconds(600),
             EnableDependentAnimation = true,
         };
@@ -623,6 +797,16 @@ public sealed partial class IslandWindow
         int delta = e.GetCurrentPoint(Root).Properties.MouseWheelDelta;
         if (delta == 0)
             return;
+        if (_state == IslandState.Full && !_lyrics.IsEmpty && LyricFlow.Visibility == Visibility.Visible)
+        {
+            var pt = e.GetCurrentPoint(LyricFlow).Position;
+            if (pt.X >= 0 && pt.X <= LyricFlow.ActualWidth && pt.Y >= 0 && pt.Y <= LyricFlow.ActualHeight &&
+                LyricFlow.HandleWheel(delta))
+            {
+                e.Handled = true;
+                return;
+            }
+        }
         e.Handled = true;
         _ = ChangeVolumeAsync((float)(delta / 120.0 * _settings.Current.VolumeStep));
     }
@@ -655,6 +839,60 @@ public sealed partial class IslandWindow
     private void SeekLyricLine(LyricLine line) => _ = _media.SeekAsync(
         CurrentCalibration.ToMedia(line.Time, _settings.Current.LyricOffsetMs) + TimeSpan.FromMilliseconds(30));
 
+    public void NudgeCurrentSongOffset(int deltaMs)
+    {
+        var track = _media.Track;
+        if (track is null)
+            return;
+        var duration = _media.Duration > TimeSpan.Zero ? _media.Duration : track.Duration;
+        var key = LyricCalibration.Key(track with { Duration = duration });
+        var current = _settings.Current.SongLyricCalibrations.GetValueOrDefault(key) ?? LyricCalibration.Default;
+        int nextOffset = Math.Clamp(current.SafeOffsetMs + deltaMs, -30000, 30000);
+        var updated = new LyricCalibration(nextOffset, current.SafeScale, track.Title, track.Artist);
+        _settings.Update(s =>
+        {
+            if (updated.SafeOffsetMs == 0 && Math.Abs(updated.SafeScale - 1) < 0.000001)
+                s.SongLyricCalibrations.Remove(key);
+            else
+                s.SongLyricCalibrations[key] = updated;
+        });
+        ShowOffsetToast(updated.SafeOffsetMs);
+    }
+
+    private void UpdateLyricsHoverBar(bool inside)
+    {
+        if (_pointerInLyrics == inside)
+            return;
+        _pointerInLyrics = inside;
+        UpdateQuickBarVisibility();
+    }
+
+    private void ShowOffsetToast(int offsetMs)
+    {
+        LyricOffsetToast.Text = $"{offsetMs:+0;-0;0} ms";
+        LyricOffsetToast.Visibility = Visibility.Visible;
+        _offsetToastVisible = true;
+        UpdateQuickBarVisibility();
+        _offsetToastTimer.Stop();
+        _offsetToastTimer.Start();
+    }
+
+    private void HideOffsetToast()
+    {
+        _offsetToastVisible = false;
+        LyricOffsetToast.Visibility = Visibility.Collapsed;
+        UpdateQuickBarVisibility();
+    }
+
+    private void UpdateQuickBarVisibility()
+    {
+        bool show = _state == IslandState.Full && _lyrics.IsSynced && (_pointerInLyrics || _offsetToastVisible);
+        LyricQuickBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnLyricQuickDelayClick(object sender, RoutedEventArgs e) => NudgeCurrentSongOffset(-200);
+    private void OnLyricQuickAdvanceClick(object sender, RoutedEventArgs e) => NudgeCurrentSongOffset(200);
+
     private void OnLyricsChanged(TrackInfo? track)
     {
         if (_allowClose) return;
@@ -680,13 +918,13 @@ public sealed partial class IslandWindow
 
         if (track is null || !_settings.Current.LyricsEnabled)
         {
-            ShowLyricsMessage(track is null ? "" : "歌词已关闭");
+            ShowLyricsMessage(track is null ? "" : "歌词已关闭", showActions: false);
             return;
         }
 
         var cts = new CancellationTokenSource();
         _lyricsCts = cts;
-        ShowLyricsMessage("正在获取歌词…");
+        ShowLyricsMessage("正在获取歌词…", showActions: false);
 
         try
         {
@@ -706,8 +944,9 @@ public sealed partial class IslandWindow
                 return;
 
             _lyrics = lyrics;
-            if (lyrics.IsEmpty) ShowLyricsMessage(_lyricsService.LastLookupMessage);
+            if (lyrics.IsEmpty) ShowLyricsMessage(_lyricsService.LastLookupMessage, showActions: true);
             else ShowLyricsContent();
+            UpdateQuickBarVisibility();
             PrepareLyricFits();
             SourceText.Text = SourceLabel();
             ToolTipService.SetToolTip(SourceText, lyrics.Match is { } match
@@ -723,7 +962,7 @@ public sealed partial class IslandWindow
         {
             Log.Error("Loading lyrics failed", ex);
             if (!cts.IsCancellationRequested)
-                ShowLyricsMessage("歌词获取失败");
+                ShowLyricsMessage("歌词获取失败", showActions: true);
         }
         finally
         {
@@ -780,6 +1019,8 @@ public sealed partial class IslandWindow
 
     private string TickerTextFor()
     {
+        if (_media.IsWorkerFaulted)
+            return "媒体监听已断开（右键托盘重连）";
         var track = _media.Track;
         if (track is null)
             return "未在播放";
@@ -792,6 +1033,17 @@ public sealed partial class IslandWindow
         return string.IsNullOrEmpty(track.Artist) ? track.Title : $"{track.Title} · {track.Artist}";
     }
 
+    private string? TickerSecondaryFor()
+    {
+        var s = _settings.Current;
+        if (!s.CollapsedShowTranslation || _media.IsWorkerFaulted || _media.Track is null || Style == CollapsedStyle.CoverAndControls)
+            return null;
+        if (!_lyrics.IsSynced || _lyricIndex < 0 || _lyricIndex >= _lyrics.Lines.Count)
+            return null;
+        var line = _lyrics.Lines[_lyricIndex];
+        return line.IsInterlude ? null : line.SecondaryText(s.ShowTranslation, s.ShowRomaji);
+    }
+
     /// <summary>All lyrics go to the flowing view (synced or not); the classic view only shows status messages.</summary>
     private void ShowLyricsContent()
     {
@@ -800,7 +1052,7 @@ public sealed partial class IslandWindow
         LyricsView.Visibility = flow ? Visibility.Collapsed : Visibility.Visible;
         if (flow)
         {
-            LyricFlow.SetLyrics(_lyrics, _settings.Current.ShowTranslation);
+            LyricFlow.SetLyrics(_lyrics, _settings.Current.ShowTranslation, _settings.Current.ShowRomaji);
             LyricFlow.SetActive(_lyricIndex, LyricClock, _media.IsPlaying);
             if (!_lyrics.IsSynced && _media.Duration > TimeSpan.Zero)
                 LyricFlow.SetPlainProgress(_media.Position / _media.Duration);
@@ -808,16 +1060,17 @@ public sealed partial class IslandWindow
         else
         {
             LyricFlow.Clear();
-            LyricsView.SetLyrics(_lyrics, _settings.Current.ShowTranslation);
+            LyricsView.SetLyrics(_lyrics, _settings.Current.ShowTranslation, _settings.Current.ShowRomaji);
         }
     }
 
-    private void ShowLyricsMessage(string message)
+    private void ShowLyricsMessage(string message, bool showActions = false)
     {
         LyricFlow.Clear();
         LyricFlow.Visibility = Visibility.Collapsed;
         LyricsView.Visibility = Visibility.Visible;
-        LyricsView.ShowMessage(message);
+        LyricsView.ShowMessage(message, showActions);
+        UpdateQuickBarVisibility();
     }
 
     private Brush _tickerBrush = new SolidColorBrush(Microsoft.UI.Colors.White);
@@ -825,14 +1078,17 @@ public sealed partial class IslandWindow
     private void ApplyLyricForeground()
     {
         var s = _settings.Current;
-        string key = $"{s.LyricColorMode}|{s.LyricFontColor}|{s.LyricGradientStrength}|{s.LyricOpacity}|{_media.Artwork?.Hash}";
+        bool light = IsLightContent;
+        string key = $"{s.LyricColorMode}|{s.LyricFontColor}|{s.LyricGradientStrength}|{s.LyricOpacity}|{_media.Artwork?.Hash}|{light}";
         if (key == _appliedLyricColor) return;
         _appliedLyricColor = key;
-        _tickerBrush = LyricColors.Create(s.LyricColorMode, s.LyricFontColor, _media.Artwork, s.LyricGradientStrength, s.LyricOpacity);
+        _tickerBrush = LyricColors.Create(s.LyricColorMode, s.LyricFontColor, _media.Artwork, s.LyricGradientStrength, s.LyricOpacity, light);
         LyricsView.SetForeground(_tickerBrush);
         LyricFlow.SetForeground(_tickerBrush);
         TickerA.SetForeground(_tickerBrush);
         TickerB.SetForeground(_tickerBrush);
+        TickerSubA.Foreground = _tickerBrush;
+        TickerSubB.Foreground = _tickerBrush;
     }
     private SweepText? _currentTicker;
     private int _tickerLyricIndex = -1;
@@ -862,17 +1118,26 @@ public sealed partial class IslandWindow
     private void UpdateTicker(bool animate, bool force = false)
     {
         var text = TickerTextFor();
-        if (text == _tickerText && !force)
+        var subText = TickerSecondaryFor();
+        if (text == _tickerText && subText == _tickerSubText && !force)
             return;
         _tickerText = text;
+        _tickerSubText = subText;
 
         var incoming = _tickerFlip ? TickerA : TickerB;
         var outgoing = _tickerFlip ? TickerB : TickerA;
+        var incomingSlot = _tickerFlip ? TickerSlotA : TickerSlotB;
+        var outgoingSlot = _tickerFlip ? TickerSlotB : TickerSlotA;
+        var incomingSub = _tickerFlip ? TickerSubA : TickerSubB;
         _tickerFlip = !_tickerFlip;
 
         // Shrink-wrap: the pill takes the size of the new line (a cache lookup — lines were prepared on load).
-        var (fit, tokens) = FitWithTokens(text);
+        var (fit, tokens) = FitWithTokens(text, subText);
         ShapeTicker(incoming, text, fit, tokens);
+        _subTypography.Apply(incomingSub, subText ?? "");
+        incomingSub.Text = subText ?? "";
+        incomingSub.MaxWidth = Math.Max(40, fit.Width);
+        incomingSub.Visibility = string.IsNullOrEmpty(subText) ? Visibility.Collapsed : Visibility.Visible;
         _tickerLyricIndex = _lyrics.IsSynced && _lyricIndex >= 0 && Style != CollapsedStyle.CoverAndControls &&
                             text == LineDisplayText(_lyricIndex) ? _lyricIndex : -1;
         _currentTicker = incoming;
@@ -883,35 +1148,30 @@ public sealed partial class IslandWindow
 
         if (animate && _state == IslandState.Collapsed && _isShown)
         {
-            Anim.Translate(incoming, Vector3.Zero, 420, from: new Vector3(0, 12, 0));
-            Anim.Fade(incoming, 1, 320, delayMs: 60);
-            Anim.Translate(outgoing, new Vector3(0, -12, 0), 380);
-            Anim.Fade(outgoing, 0, 200);
+            Anim.Translate(incomingSlot, Vector3.Zero, 420, from: new Vector3(0, 12, 0));
+            Anim.Fade(incomingSlot, 1, 320, delayMs: 60);
+            Anim.Translate(outgoingSlot, new Vector3(0, -12, 0), 380);
+            Anim.Fade(outgoingSlot, 0, 200);
         }
         else
         {
-            Anim.SetTranslation(incoming, Vector3.Zero);
-            Anim.SetOpacity(incoming, 1);
-            Anim.SetOpacity(outgoing, 0);
+            Anim.SetTranslation(incomingSlot, Vector3.Zero);
+            Anim.SetOpacity(incomingSlot, 1);
+            Anim.SetOpacity(outgoingSlot, 0);
         }
     }
 
     private string SourceLabel()
     {
         var app = _media.SourceAppId ?? "";
-        string player =
-            app.Contains("AppleMusic", StringComparison.OrdinalIgnoreCase) ? "Apple Music" :
-            app.Contains("Spotify", StringComparison.OrdinalIgnoreCase) ? "Spotify" :
-            app.Contains("cloudmusic", StringComparison.OrdinalIgnoreCase) || app.Contains("netease", StringComparison.OrdinalIgnoreCase) ? "网易云音乐" :
-            app.Contains("QQMusic", StringComparison.OrdinalIgnoreCase) ? "QQ音乐" :
-            app.Contains("kugou", StringComparison.OrdinalIgnoreCase) ? "酷狗音乐" :
-            app.Contains("chrome", StringComparison.OrdinalIgnoreCase) ? "Chrome" :
-            app.Contains("msedge", StringComparison.OrdinalIgnoreCase) ? "Edge" :
-            app.Length > 0 ? Path.GetFileNameWithoutExtension(app.Split('!')[0].Split('_')[0]) : "";
+        string player = MediaService.FriendlyAppName(app);
+        if (string.IsNullOrEmpty(app))
+            player = "";
+        string switcher = _media.AvailableSessions.Count > 1 && player.Length > 0 ? " ▾" : "";
         if (_lyrics.IsEmpty || string.IsNullOrEmpty(_lyrics.Source))
-            return player;
+            return player + switcher;
         string timing = _lyrics.HasWordTiming ? "逐字同步" : _lyrics.IsSynced ? "逐行同步" : "无时间轴";
-        return $"{player} · {_lyrics.Source}（{timing}）";
+        return $"{player}{switcher} · {_lyrics.Source}（{timing}）";
     }
 
     // ---------------------------------------------------------------- favourite
@@ -959,8 +1219,9 @@ public sealed partial class IslandWindow
     private void UpdateFavoriteGlyph(bool pop)
     {
         bool fav = _isFavorite == true;
+        bool light = IsLightContent;
         FavoriteGlyph.Glyph = fav ? HeartFilled : HeartOutline;
-        FavoriteGlyph.Foreground = new SolidColorBrush(fav ? FavoriteColor : Microsoft.UI.Colors.White);
+        FavoriteGlyph.Foreground = new SolidColorBrush(fav ? FavoriteColor : light ? Color.FromArgb(255, 24, 24, 28) : Microsoft.UI.Colors.White);
         if (pop)
         {
             var v = Anim.Visual(FavoriteGlyph);
@@ -985,14 +1246,41 @@ public sealed partial class IslandWindow
 
     private void OnLyricsClick(object sender, RoutedEventArgs e) => ToggleFullFromCard();
 
+    private void OnShuffleClick(object sender, RoutedEventArgs e) => _ = _media.ToggleShuffleAsync();
+
+    private void OnRepeatClick(object sender, RoutedEventArgs e) => _ = _media.CycleRepeatAsync();
+
+    private void OnSourcePointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse &&
+            e.GetCurrentPoint(SourceText).Properties.PointerUpdateKind != Microsoft.UI.Input.PointerUpdateKind.LeftButtonReleased)
+            return;
+        if (_media.AvailableSessions.Count <= 1)
+            return;
+        e.Handled = true;
+        var items = _media.AvailableSessions.Select(s =>
+        {
+            string status = s.IsPlaying ? "播放中" : "已暂停";
+            bool active = string.Equals(s.SourceAppId, _media.SourceAppId, StringComparison.OrdinalIgnoreCase);
+            return new TrayIcon.MenuItem($"{s.Label}（{status}）", () => _ = _media.SelectSessionAppAsync(s.SourceAppId), Checked: active, Radio: true);
+        }).ToList();
+        if (Interop.Native.GetCursorPos(out var pt))
+            TrayIcon.ShowPopupMenu(_hwnd, items, pt.X, pt.Y);
+    }
+
     private void OnOpenPlayerClick(object sender, RoutedEventArgs e)
     {
         var app = _media.SourceAppId;
         if (string.IsNullOrEmpty(app))
             return;
+        if (TryFocusPlayerWindow(app))
+            return;
         try
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"shell:AppsFolder\\{app}") { UseShellExecute = true });
+            if (File.Exists(app))
+                Process.Start(new ProcessStartInfo(app) { UseShellExecute = true });
+            else
+                Process.Start(new ProcessStartInfo("explorer.exe", $"shell:AppsFolder\\{app}") { UseShellExecute = true });
         }
         catch (Exception ex)
         {
@@ -1000,8 +1288,72 @@ public sealed partial class IslandWindow
         }
     }
 
+    private static bool TryFocusPlayerWindow(string appId)
+    {
+        try
+        {
+            var pids = ResolveCandidateProcessIds(appId);
+            if (pids.Count == 0)
+                return false;
+
+            IntPtr target = IntPtr.Zero;
+            Interop.Native.EnumWindows((h, _) =>
+            {
+                Interop.Native.GetWindowThreadProcessId(h, out uint pid);
+                if (!pids.Contains((int)pid))
+                    return true;
+                if (Interop.Native.GetWindow(h, Interop.Native.GW_OWNER) != IntPtr.Zero)
+                    return true;
+                if (!Interop.Native.GetWindowRect(h, out var r) || r.Right - r.Left < 200 || r.Bottom - r.Top < 120)
+                    return true;
+                if (Interop.Native.IsWindowVisible(h) || target == IntPtr.Zero)
+                {
+                    target = h;
+                    if (Interop.Native.IsWindowVisible(h))
+                        return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            if (target == IntPtr.Zero)
+                return false;
+            Interop.Native.ShowWindow(target, Interop.Native.SW_RESTORE);
+            Interop.Native.SetForegroundWindow(target);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static HashSet<int> ResolveCandidateProcessIds(string appId)
+    {
+        var names = new List<string>();
+        if (appId.Contains("AppleMusic", StringComparison.OrdinalIgnoreCase)) names.Add("AppleMusic");
+        else if (appId.Contains("Spotify", StringComparison.OrdinalIgnoreCase)) names.Add("Spotify");
+        else if (appId.Contains("cloudmusic", StringComparison.OrdinalIgnoreCase) || appId.Contains("netease", StringComparison.OrdinalIgnoreCase)) names.Add("cloudmusic");
+        else if (appId.Contains("QQMusic", StringComparison.OrdinalIgnoreCase)) names.Add("QQMusic");
+        else if (appId.Contains("kugou", StringComparison.OrdinalIgnoreCase) || appId.Contains("kgmusic", StringComparison.OrdinalIgnoreCase)) names.AddRange(["KuGou", "KuGouMusic", "KGMusic"]);
+        var rawName = Path.GetFileNameWithoutExtension(appId.Split('!')[0].Split('_')[0]);
+        if (!string.IsNullOrWhiteSpace(rawName)) names.Add(rawName);
+
+        var pids = new HashSet<int>();
+        foreach (var name in names.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            foreach (var proc in Process.GetProcessesByName(name))
+                using (proc) pids.Add(proc.Id);
+        }
+        return pids;
+    }
+
     private void OnCardPointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_suppressNextCardClick)
+        {
+            _suppressNextCardClick = false;
+            return;
+        }
         if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse && e.GetCurrentPoint(NowPlayingCard).Properties.PointerUpdateKind != Microsoft.UI.Input.PointerUpdateKind.LeftButtonReleased)
             return;
         if (!_settings.Current.ClickToShowLyrics || IsInsideButton(e.OriginalSource as DependencyObject))

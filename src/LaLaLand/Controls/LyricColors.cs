@@ -22,18 +22,32 @@ internal static class LyricColors
     public static double Unit(double value) => double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 1;
 
     public static Brush Create(LyricColorMode mode, string custom, ArtworkData? artwork,
-        double gradientStrength = 1, double opacity = 1)
+        double gradientStrength = 1, double opacity = 1) =>
+        Create(mode, custom, artwork, gradientStrength, opacity, lightTheme: false);
+
+    public static Brush Create(LyricColorMode mode, string custom, ArtworkData? artwork,
+        double gradientStrength, double opacity, bool lightTheme)
     {
         opacity = Unit(opacity);
         if (mode == LyricColorMode.Custom) return new SolidColorBrush(Parse(custom)) { Opacity = opacity };
+        var fallback = lightTheme ? Color.FromArgb(255, 28, 28, 30) : Microsoft.UI.Colors.White;
         if (artwork?.LyricPalette is not { Count: > 0 } colors)
-            return new SolidColorBrush(Microsoft.UI.Colors.White) { Opacity = opacity };
+            return new SolidColorBrush(fallback) { Opacity = opacity };
         double strength = Unit(gradientStrength);
         double red = colors.Average(c => c.R), green = colors.Average(c => c.G), blue = colors.Average(c => c.B);
-        Color Mix(Color color) => Color.FromArgb(255,
-            (byte)Math.Round(red + (color.R - red) * strength),
-            (byte)Math.Round(green + (color.G - green) * strength),
-            (byte)Math.Round(blue + (color.B - blue) * strength));
+        Color Mix(Color color)
+        {
+            double r = red + (color.R - red) * strength;
+            double g = green + (color.G - green) * strength;
+            double b = blue + (color.B - blue) * strength;
+            if (lightTheme)
+            {
+                r *= 0.55;
+                g *= 0.55;
+                b *= 0.55;
+            }
+            return Color.FromArgb(255, (byte)Math.Round(r), (byte)Math.Round(g), (byte)Math.Round(b));
+        }
         if (strength == 0 || colors.Count == 1) return new SolidColorBrush(Mix(colors[0])) { Opacity = opacity };
         var gradient = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0), Opacity = opacity };
         for (int i = 0; i < colors.Count; i++)

@@ -306,7 +306,7 @@ public sealed partial class IslandWindow
 
     private void OnPointerEnteredIsland()
     {
-        if (_pointerInside)
+        if (_pointerInside || (_settings.Current.ClickThroughLocked && !_dragModeArmed))
             return;
         // The collapsed hit region is sized for the largest pill; only react once the cursor is on the real one.
         // (PointerMoved calls back in here, so entering the pill from the margin still works.)
@@ -354,7 +354,8 @@ public sealed partial class IslandWindow
     {
         _lyricsPinned = pinned;
         PinGlyph.Glyph = char.ConvertFromUtf32(pinned ? 0xE840 : 0xE718);
-        PinGlyph.Foreground = pinned ? _accentBrush : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White);
+        bool light = IsLightContent;
+        PinGlyph.Foreground = pinned ? _accentBrush : new Microsoft.UI.Xaml.Media.SolidColorBrush(light ? Windows.UI.Color.FromArgb(255, 24, 24, 28) : Microsoft.UI.Colors.White);
         Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(PinButton, pinned ? "取消置顶" : "置顶面板：移开鼠标也不收起");
         if (pinned)
             _collapseTimer.Stop();
@@ -364,6 +365,8 @@ public sealed partial class IslandWindow
             _collapseTimer.Start();
         }
     }
+
+    public void TogglePinnedFromMenu() => SetPinned(!_lyricsPinned);
 
     private void OnPinClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) => SetPinned(!_lyricsPinned);
 

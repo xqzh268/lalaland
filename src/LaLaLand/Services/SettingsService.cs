@@ -29,6 +29,7 @@ public sealed class SettingsService
     }
 
     public AppSettings Current { get; }
+    public bool IsFirstRun { get; }
 
     /// <summary>Raised on the UI thread after general settings change.</summary>
     public event Action? Changed;
@@ -40,6 +41,7 @@ public sealed class SettingsService
     {
         _persist = persist;
         _path = Path.Combine(DataDirectory, "settings.json");
+        IsFirstRun = persist && !File.Exists(_path);
         Current = Load(_path);
 
         _saveTimer = dispatcher.CreateTimer();
@@ -98,6 +100,43 @@ public sealed class SettingsService
         }
     }
 
+    public string ExportJson() => JsonSerializer.Serialize(Current, s_json);
+
+    public bool TryImportJson(string json, out string? error)
+    {
+        try
+        {
+            var imported = JsonSerializer.Deserialize<AppSettings>(json, s_json);
+            if (imported is null)
+            {
+                error = "配置文件内容为空或格式无效";
+                return false;
+            }
+            Normalize(imported);
+            Current.CopyFrom(imported);
+            Changed?.Invoke();
+            LyricPaintChanged?.Invoke();
+            SaveNow();
+            error = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    public void ResetToDefaults()
+    {
+        var defaults = new AppSettings();
+        Normalize(defaults);
+        Current.CopyFrom(defaults);
+        Changed?.Invoke();
+        LyricPaintChanged?.Invoke();
+        SaveNow();
+    }
+
     private static AppSettings Load(string path)
     {
         try
@@ -107,15 +146,7 @@ public sealed class SettingsService
                 var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), s_json);
                 if (settings != null)
                 {
-                    settings.SongLyricCalibrations ??= new();
-                    settings.LyricChineseFontFamily ??= settings.LyricFontFamily ?? "";
-                    settings.LyricEnglishFontFamily ??= settings.LyricFontFamily ?? "";
-                    settings.LyricFontColor = Controls.LyricColors.Hex(Controls.LyricColors.Parse(settings.LyricFontColor));
-                    settings.LyricGradientStrength = Controls.LyricColors.Unit(settings.LyricGradientStrength);
-                    settings.LyricOpacity = Controls.LyricColors.Unit(settings.LyricOpacity);
-                    // Fill in actions added in newer versions
-                    foreach (var (action, binding) in AppSettings.DefaultHotkeys())
-                        settings.Hotkeys.TryAdd(action, binding);
+                    Normalize(settings);
                     return settings;
                 }
             }
@@ -125,5 +156,21 @@ public sealed class SettingsService
             Log.Error("Loading settings failed, using defaults", ex);
         }
         return new AppSettings();
+    }
+
+    private static void Normalize(AppSettings settings)
+    {
+        settings.SongLyricCalibrations ??= new();
+        settings.Hotkeys ??= AppSettings.DefaultHotkeys();
+        settings.LyricChineseFontFamily ??= settings.LyricFontFamily ?? "";
+        settings.LyricEnglishFontFamily ??= settings.LyricFontFamily ?? "";
+        settings.LyricFontColor = Controls.LyricColors.Hex(Controls.LyricColors.Parse(settings.LyricFontColor));
+        settings.LyricGradientStrength = Controls.LyricColors.Unit(settings.LyricGradientStrength);
+        settings.LyricOpacity = Controls.LyricColors.Unit(settings.LyricOpacity);
+        settings.LyricFontSize = double.IsFinite(settings.LyricFontSize) ? Math.Clamp(settings.LyricFontSize, 12, 28) : 18;
+        settings.LyricsPanelHeight = double.IsFinite(settings.LyricsPanelHeight) ? Math.Clamp(settings.LyricsPanelHeight, 160, 420) : 236;
+        // Fill in actions added in newer versions
+        foreach (var (action, binding) in AppSettings.DefaultHotkeys())
+            settings.Hotkeys.TryAdd(action, binding);
     }
 }

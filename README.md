@@ -4,7 +4,7 @@
 
 Windows上的「灵动岛」风格音乐小组件。置顶显示当前歌曲，悬停展开封面、进度和播放控制，进一步展开同步歌词，让音乐信息留在桌面触手可及的位置。
 
-使用C#、.NET 8、WinUI 3和Win2D开发，当前项目版本为0.2.3。媒体信息来自Windows系统媒体会话，默认优先Apple Music，也可跟随系统当前播放器。播放器需要提供系统媒体信息；各播放器的封面、跳转和控制能力可能不同。支持跟随系统当前媒体，也可在设置中锁定 Apple Music、Spotify、网易云音乐、QQ音乐或酷狗音乐。
+使用C#、.NET 8、WinUI 3和Win2D开发，当前项目版本为0.4.0。媒体信息来自Windows系统媒体会话，默认优先Apple Music，也可跟随系统当前播放器。播放器需要提供系统媒体信息；各播放器的封面、跳转和控制能力可能不同。支持跟随系统当前媒体，也可在设置中锁定 Apple Music、Spotify、网易云音乐、QQ音乐或酷狗音乐。
 
 ## 功能概览
 
@@ -70,6 +70,7 @@ dotnet publish src/LaLaLand/LaLaLand.csproj -c Release -p:Platform=x64 -r win-x6
 | [架构说明](docs/architecture.md) | 进程边界、媒体与歌词数据流、渲染、隐藏生命周期 |
 | [测试说明](docs/testing.md) | 离线回归、Windows集成测试、联网检查、验证边界 |
 | [故障排查](docs/troubleshooting.md) | 不显示、控制失效、缺词、时间偏差、启动与媒体故障 |
+| [优化路线图](docs/optimization-roadmap.md) | 功能与界面优化清单、分阶段实施计划与验证记录 |
 | [贡献指南](CONTRIBUTING.md) | 问题报告、变更要求、验证与提交范围 |
 
 ## 数据与网络

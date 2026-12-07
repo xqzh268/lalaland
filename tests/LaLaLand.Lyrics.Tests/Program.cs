@@ -254,6 +254,41 @@ internal static class Program
                 Check(runs.Length == 2 && !runs[1].EastAsian && runs[1].Text == "Cafe\u0301", "accented Latin text was split");
                 Check(!LyricFontScripts.Split("").Any(), "empty text created a font run");
             })),
+            ("romaji LRC and YRC merge attaches romaji without disturbing translation", () => Sync(() => {
+                var lrc = LrcParser.Parse("[00:10.00]こんにちは", "[00:10.05]你好", "fixture", "[00:10.08]konnichiwa");
+                Check(lrc.HasRomaji && lrc.Lines[0].Translation == "你好" && lrc.Lines[0].Romaji == "konnichiwa", "LRC romaji merge failed");
+                Check(lrc.Lines[0].SecondaryText(true, true) == "konnichiwa · 你好", "combined secondary text formatted incorrectly");
+                var yrc = YrcParser.Parse("[10000,2000](10000,2000,0)こん", "[00:10.10]你好", "fixture", "[00:10.20]kon");
+                Check(yrc.HasRomaji && yrc.Lines[0].Translation == "你好" && yrc.Lines[0].Romaji == "kon", "YRC romaji merge failed");
+            })),
+            ("lyric provider toggles and preference control candidate selection", async () => {
+                var handler = new FixtureHandler(Track) { LrclibHit = true, NeteaseSongs = [Song(1, Track.Title, Track.Artist, 180)], WordLyrics = true, KugouHit = true };
+                var service = Service(handler);
+                service.Options = new LyricLookupOptions(Netease: true, QqMusic: false, Lrclib: false, Kugou: true, Preference: LyricPreference.PreferWordTiming);
+                var lyrics = await service.GetAsync(Track, default);
+                Check(lyrics.Source == "网易云音乐" && lyrics.HasWordTiming, "provider toggle or PreferWordTiming failed");
+                var handler2 = new FixtureHandler(Track) { LrclibHit = false, NeteaseSongs = [Song(1, Track.Title, Track.Artist, 180)], WordLyrics = true, QqMusicHit = true, NeteaseRomaji = true };
+                var service2 = Service(handler2);
+                service2.Options = new LyricLookupOptions(Netease: true, QqMusic: true, Lrclib: false, Kugou: false, Preference: LyricPreference.PreferTranslation);
+                var neteaseWithTrans = await service2.GetAsync(Track, default);
+                Check(neteaseWithTrans.HasRomaji, "Netease romalrc was not extracted");
+            }),
+            ("manual candidate search returns multi-provider options and ApplyCandidate caches selection", async () => {
+                var handler = new FixtureHandler(Track) { LrclibHit = true, NeteaseSongs = [Song(1, Track.Title, Track.Artist, 180)], WordLyrics = true, QqMusicHit = true };
+                var service = Service(handler);
+                var options = await service.SearchCandidatesAsync(Track, Track.Title, default);
+                Check(options.Count >= 2 && options.Any(o => o.Source == "LRCLIB") && options.Any(o => o.Source == "QQ音乐"), "candidate search missed providers");
+                var qq = options.First(o => o.Source == "QQ音乐");
+                service.ApplyCandidate(Track, qq);
+                var chosen = await service.GetAsync(Track, default);
+                Check(chosen.Source == "QQ音乐", "ApplyCandidate did not persist chosen source");
+            }),
+            ("single-song calibration preserves title and artist metadata across serialization", () => Sync(() => {
+                var key = LyricCalibration.Key(Track);
+                var values = new Dictionary<string, LyricCalibration> { [key] = new(-400, 1.02, Track.Title, Track.Artist) };
+                var restored = JsonSerializer.Deserialize<Dictionary<string, LyricCalibration>>(JsonSerializer.Serialize(values))!;
+                Check(restored[key].Title == Track.Title && restored[key].Artist == Track.Artist && restored[key].OffsetMs == -400, "calibration metadata was lost");
+            })),
         };
         int failed = 0;
         foreach (var (name, run) in tests)
@@ -339,7 +374,7 @@ internal static class Program
     {
         public TrackInfo Track = track;
         public object[] NeteaseSongs = [];
-        public bool WordLyrics, EmptyFirst, Failing, KugouHit, QqMusicHit, InvalidYrc, NeteaseTranslation;
+        public bool WordLyrics, EmptyFirst, Failing, KugouHit, QqMusicHit, InvalidYrc, NeteaseTranslation, NeteaseRomaji;
         public bool LrclibHit = true;
         public bool LrclibExactPlain, FailLrclibSearch, FailLrclibExact;
         public int FailLrclibRequestsRemaining;
@@ -371,7 +406,7 @@ internal static class Program
             else if (url.Contains("music.163.com") && url.Contains("lyric"))
             {
                 bool empty = EmptyFirst && (request.Method == HttpMethod.Post ? ++_lyricCalls == 1 : url.Contains("id=1&"));
-                body = new { lrc = new { lyric = empty ? "" : Lrc }, tlyric = new { lyric = NeteaseTranslation ? "[00:10.00]翻译" : "" }, yrc = new { lyric = InvalidYrc ? "[10000,2000]" : !empty && WordLyrics ? "[10000,2000](10000,2000,0)word fixture" : "" } };
+                body = new { lrc = new { lyric = empty ? "" : Lrc }, tlyric = new { lyric = NeteaseTranslation ? "[00:10.00]翻译" : "" }, romalrc = new { lyric = NeteaseRomaji ? "[00:10.00]romaji fixture" : "" }, yrc = new { lyric = InvalidYrc ? "[10000,2000]" : !empty && WordLyrics ? "[10000,2000](10000,2000,0)word fixture" : "" } };
             }
             else if (url.Contains("lrclib.net"))
             {

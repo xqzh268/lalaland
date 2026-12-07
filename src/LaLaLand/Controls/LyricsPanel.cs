@@ -21,21 +21,40 @@ public sealed class LyricsPanel : Grid
 
     private readonly ScrollViewer _scroller;
     private readonly StackPanel _stack;
+    private readonly StackPanel _messageHost;
     private readonly TextBlock _message;
+    private readonly StackPanel _actionRow;
+    private readonly Button _refreshButton;
+    private readonly Button _manageButton;
     private readonly List<StackPanel> _lines = [];
     private Lyrics _lyrics = Lyrics.Empty;
     private int _active = -1;
 
     public event Action<LyricLine>? LineTapped;
+    public event Action? RefreshRequested;
+    public event Action? ManageLyricsRequested;
 
     private LyricTypography _typography = new();
     private Brush _lyricBrush = new SolidColorBrush(Microsoft.UI.Colors.White);
+    private double _mainFontSize = 18;
 
-    public void SetFonts(FontFamily? chinese, FontFamily? english)
+    public void SetFonts(FontFamily? chinese, FontFamily? english) => SetFonts(chinese, english, _mainFontSize);
+
+    public void SetFonts(FontFamily? chinese, FontFamily? english, double mainFontSize)
     {
+        _mainFontSize = Math.Clamp(mainFontSize, 12, 28);
+        double translationSize = Math.Round(_mainFontSize * 0.75, 1);
+        double plainSize = Math.Max(13, _mainFontSize - 3);
         _typography = new LyricTypography(chinese, english);
         foreach (var line in _lines)
-            foreach (var text in line.Children.OfType<TextBlock>()) ApplyFont(text);
+        {
+            var texts = line.Children.OfType<TextBlock>().ToList();
+            for (int i = 0; i < texts.Count; i++)
+            {
+                texts[i].FontSize = i == 0 ? (_lyrics.IsSynced ? _mainFontSize : plainSize) : translationSize;
+                ApplyFont(texts[i]);
+            }
+        }
     }
 
     public void SetForeground(Brush foreground)
@@ -64,16 +83,48 @@ public sealed class LyricsPanel : Grid
         _message = new TextBlock
         {
             HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
             TextAlignment = TextAlignment.Center,
-            Margin = new Thickness(24, 16, 24, 16),
             FontSize = 14,
             Opacity = 0.7,
+        };
+        _refreshButton = new Button
+        {
+            Content = "重新搜索",
+            FontSize = 12,
+            Padding = new Thickness(12, 5, 12, 5),
+            CornerRadius = new CornerRadius(14),
+        };
+        _refreshButton.Click += (_, _) => RefreshRequested?.Invoke();
+        _manageButton = new Button
+        {
+            Content = "导入 / 选择歌词",
+            FontSize = 12,
+            Padding = new Thickness(12, 5, 12, 5),
+            CornerRadius = new CornerRadius(14),
+        };
+        _manageButton.Click += (_, _) => ManageLyricsRequested?.Invoke();
+        _actionRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Spacing = 8,
             Visibility = Visibility.Collapsed,
         };
+        _actionRow.Children.Add(_refreshButton);
+        _actionRow.Children.Add(_manageButton);
+        _messageHost = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(24, 16, 24, 16),
+            Spacing = 12,
+            Visibility = Visibility.Collapsed,
+        };
+        _messageHost.Children.Add(_message);
+        _messageHost.Children.Add(_actionRow);
         Children.Add(_scroller);
-        Children.Add(_message);
+        Children.Add(_messageHost);
         Anim.EnableTranslation(_stack);
 
         SizeChanged += (_, _) =>
@@ -84,24 +135,27 @@ public sealed class LyricsPanel : Grid
         _stack.SizeChanged += (_, _) => Recenter(animate: false);
     }
 
-    public void ShowMessage(string text)
+    public void ShowMessage(string text) => ShowMessage(text, showActions: false);
+
+    public void ShowMessage(string text, bool showActions)
     {
         _lyrics = Lyrics.Empty;
         _active = -1;
         _lines.Clear();
         _stack.Children.Clear();
         _message.Text = text.Replace("，未找到可靠匹配；", "\n未找到可靠匹配\n").Replace("；", "\n");
-        _message.Visibility = Visibility.Visible;
+        _actionRow.Visibility = showActions ? Visibility.Visible : Visibility.Collapsed;
+        _messageHost.Visibility = Visibility.Visible;
     }
 
     public void SetMessageInset(double left)
     {
         double inset = 24 + Math.Max(0, left);
-        if (Math.Abs(_message.Margin.Left - inset) < 0.25) return;
-        _message.Margin = new Thickness(inset, 16, 24, 16);
+        if (Math.Abs(_messageHost.Margin.Left - inset) < 0.25) return;
+        _messageHost.Margin = new Thickness(inset, 16, 24, 16);
     }
 
-    public void SetLyrics(Lyrics lyrics, bool showTranslation)
+    public void SetLyrics(Lyrics lyrics, bool showTranslation, bool showRomaji = false)
     {
         if (lyrics.IsEmpty)
         {
@@ -113,7 +167,7 @@ public sealed class LyricsPanel : Grid
         _active = -1;
         _lines.Clear();
         _stack.Children.Clear();
-        _message.Visibility = Visibility.Collapsed;
+        _messageHost.Visibility = Visibility.Collapsed;
 
         bool synced = lyrics.IsSynced;
         _scroller.VerticalScrollMode = synced ? ScrollMode.Disabled : ScrollMode.Enabled;
@@ -127,18 +181,19 @@ public sealed class LyricsPanel : Grid
             {
                 Text = line.DisplayText,
                 Tag = line.DisplayText,
-                FontSize = synced ? 18 : 15,
+                FontSize = synced ? _mainFontSize : Math.Max(13, _mainFontSize - 3),
                 FontWeight = synced ? FontWeights.Bold : FontWeights.SemiBold,
                 TextWrapping = TextWrapping.WrapWholeWords,
                 Foreground = _lyricBrush,
             });
-            if (showTranslation && !string.IsNullOrWhiteSpace(line.Translation))
+            var secondary = line.SecondaryText(showTranslation, showRomaji);
+            if (!string.IsNullOrWhiteSpace(secondary))
             {
                 panel.Children.Add(new TextBlock
                 {
-                    Text = line.Translation,
-                    Tag = line.Translation,
-                    FontSize = 13.5,
+                    Text = secondary,
+                    Tag = secondary,
+                    FontSize = Math.Round(_mainFontSize * 0.75, 1),
                     Margin = new Thickness(0, 3, 0, 0),
                     Opacity = 0.75,
                     TextWrapping = TextWrapping.WrapWholeWords,
@@ -151,6 +206,9 @@ public sealed class LyricsPanel : Grid
                 var captured = line;
                 panel.PointerReleased += (_, e) =>
                 {
+                    if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse &&
+                        e.GetCurrentPoint(panel).Properties.PointerUpdateKind != Microsoft.UI.Input.PointerUpdateKind.LeftButtonReleased)
+                        return;
                     e.Handled = true;
                     LineTapped?.Invoke(captured);
                 };

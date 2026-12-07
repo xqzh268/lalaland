@@ -113,7 +113,8 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="位置微调" />
-                            <TextBlock Style="{StaticResource RowDescStyle}" Text="水平 / 垂直方向与屏幕边缘的距离（居中时水平值为左右偏移）" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="水平 / 垂直方向与屏幕边缘的距离（居中时水平值为左右偏移），也可按住 Alt + 左键直接拖动灵动岛" />
+                            <Button x:Name="DragPositionButton" Margin="0,6,0,0" Content="在桌面拖动位置" Click="OnDragPositionClick" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8">
                             <NumberBox x:Name="OffsetXBox" Width="110" Header="水平" Maximum="2000" Minimum="-2000" SmallChange="2" SpinButtonPlacementMode="Compact" ValueChanged="OnOffsetChanged" />
@@ -140,7 +141,7 @@
                     </Grid>
                 </Border>
 
-                <Border Style="{StaticResource CardStyle}">
+                <Border x:Name="FitLyricsCard" Style="{StaticResource CardStyle}">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -154,7 +155,7 @@
                     </Grid>
                 </Border>
 
-                <Border Style="{StaticResource CardStyle}">
+                <Border x:Name="TwoLineCard" Style="{StaticResource CardStyle}">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -168,7 +169,21 @@
                     </Grid>
                 </Border>
 
-                <Border Style="{StaticResource CardStyle}">
+                <Border x:Name="CollapsedShowTranslationCard" Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="收起时显示双语译文" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="在收起胶囊的第二行显示译文或罗马音（如有），首行保留单行原文与逐字扫光" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="CollapsedShowTranslationToggle" Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Toggled="OnToggleChanged" />
+                    </Grid>
+                </Border>
+
+                <Border x:Name="CollapsedWidthCard" Style="{StaticResource CardStyle}">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -178,7 +193,10 @@
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="收起宽度" />
                             <TextBlock Style="{StaticResource RowDescStyle}" Text="开启贴合歌词时为最大宽度，否则为固定宽度（不超过展开宽度）" />
                         </StackPanel>
-                        <Slider x:Name="CollapsedWidthSlider" Grid.Column="1" VerticalAlignment="Center" Maximum="600" Minimum="220" StepFrequency="10" ValueChanged="OnSliderChanged" />
+                        <StackPanel Grid.Column="1" Width="200" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock x:Name="CollapsedWidthValue" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" Text="360 dp" />
+                            <Slider x:Name="CollapsedWidthSlider" Maximum="600" Minimum="220" StepFrequency="10" ValueChanged="OnSliderChanged" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
@@ -192,7 +210,10 @@
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="展开宽度" />
                             <TextBlock Style="{StaticResource RowDescStyle}" Text="悬停卡片与歌词面板的宽度；更宽可减少长歌词换行" />
                         </StackPanel>
-                        <Slider x:Name="ExpandedWidthSlider" Grid.Column="1" VerticalAlignment="Center" Maximum="600" Minimum="340" StepFrequency="10" ValueChanged="OnSliderChanged" />
+                        <StackPanel Grid.Column="1" Width="200" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock x:Name="ExpandedWidthValue" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" Text="400 dp" />
+                            <Slider x:Name="ExpandedWidthSlider" Maximum="600" Minimum="340" StepFrequency="10" ValueChanged="OnSliderChanged" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
@@ -206,7 +227,10 @@
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="缩放" />
                             <TextBlock Style="{StaticResource RowDescStyle}" Text="在系统 DPI 缩放基础上额外放大或缩小" />
                         </StackPanel>
-                        <Slider x:Name="ScaleSlider" Grid.Column="1" VerticalAlignment="Center" Maximum="160" Minimum="70" StepFrequency="5" ValueChanged="OnSliderChanged" />
+                        <StackPanel Grid.Column="1" Width="200" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock x:Name="ScaleValue" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" Text="100%" />
+                            <Slider x:Name="ScaleSlider" Maximum="160" Minimum="70" StepFrequency="5" ValueChanged="OnSliderChanged" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
@@ -215,6 +239,22 @@
                 <ScrollViewer x:Name="Page1" Padding="36,0,36,36" Visibility="Collapsed">
                     <StackPanel MaxWidth="820" Spacing="4">
                 <TextBlock Margin="0,8,0,10" Style="{StaticResource TitleTextBlockStyle}" Text="外观与效果" />
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="外观主题" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="切换灵动岛与文字的深色或浅色配色（封面流光固定使用深色衬底）" />
+                        </StackPanel>
+                        <ComboBox x:Name="ThemeBox" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnThemeChanged">
+                            <ComboBoxItem Content="深色（默认）" />
+                            <ComboBoxItem Content="浅色" />
+                        </ComboBox>
+                    </Grid>
+                </Border>
                 <Border Style="{StaticResource CardStyle}">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
@@ -243,9 +283,24 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="纯色颜色" />
-                            <TextBlock Style="{StaticResource RowDescStyle}" Text="纯色材质使用的背景色" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="纯色材质使用的背景色，支持预设色板与自由取色" />
                         </StackPanel>
-                        <ComboBox x:Name="SolidColorBox" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnSolidColorChanged" />
+                        <Button Grid.Column="1" MinWidth="200" HorizontalContentAlignment="Left" VerticalAlignment="Center" AutomationProperties.Name="选择纯色背景颜色">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Border x:Name="SolidColorSwatch" Width="18" Height="18" CornerRadius="4" BorderBrush="#40FFFFFF" BorderThickness="1" Background="Black" />
+                                <TextBlock x:Name="SolidColorHex" Text="#000000" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <Flyout Placement="Auto">
+                                    <StackPanel Spacing="10">
+                                        <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Text="预设色板" />
+                                        <StackPanel x:Name="SolidColorPresets" Orientation="Horizontal" Spacing="6" />
+                                        <ColorPicker x:Name="SolidColorPicker" IsAlphaEnabled="False" IsAlphaSliderVisible="False"
+                                            IsAlphaTextInputVisible="False" IsHexInputVisible="True" ColorChanged="OnSolidColorChanged" />
+                                    </StackPanel>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
                     </Grid>
                 </Border>
 
@@ -259,11 +314,14 @@
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="圆角半径" />
                             <TextBlock Style="{StaticResource RowDescStyle}" Text="展开时的圆角；收起时最大为胶囊形。封面圆角自动与外框保持同心" />
                         </StackPanel>
-                        <Slider x:Name="CornerRadiusSlider" Grid.Column="1" VerticalAlignment="Center" Maximum="48" Minimum="4" StepFrequency="1" ValueChanged="OnSliderChanged" />
+                        <StackPanel Grid.Column="1" Width="200" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock x:Name="CornerRadiusValue" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" Text="30 px" />
+                            <Slider x:Name="CornerRadiusSlider" Maximum="48" Minimum="4" StepFrequency="1" ValueChanged="OnSliderChanged" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
-                <Border Style="{StaticResource CardStyle}">
+                <Border x:Name="DimCard" Style="{StaticResource CardStyle}">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -273,11 +331,14 @@
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="背景压暗" />
                             <TextBlock Style="{StaticResource RowDescStyle}" Text="玻璃与流光材质的着色深度；数值越大越暗、文字越清晰" />
                         </StackPanel>
-                        <Slider x:Name="DimSlider" Grid.Column="1" VerticalAlignment="Center" Maximum="85" Minimum="0" StepFrequency="5" ValueChanged="OnSliderChanged" />
+                        <StackPanel Grid.Column="1" Width="200" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock x:Name="DimValue" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" Text="35%" />
+                            <Slider x:Name="DimSlider" Maximum="85" Minimum="0" StepFrequency="5" ValueChanged="OnSliderChanged" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
-                <Border Style="{StaticResource CardStyle}">
+                <Border x:Name="VisualizerCard" Style="{StaticResource CardStyle}">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -285,7 +346,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="显示律动条" />
-                            <TextBlock Style="{StaticResource RowDescStyle}" Text="收起状态右侧的频谱条，由播放器的真实音频驱动（只采集播放器进程的声音）" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="收起状态右侧的频谱条，由播放器的真实音频驱动（仅「封面 + 单行歌词」样式显示）" />
                         </StackPanel>
                         <ToggleSwitch x:Name="VisualizerToggle" Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Toggled="OnToggleChanged" />
                     </Grid>
@@ -313,7 +374,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="歌词绕封面流动" />
-                            <TextBlock Style="{StaticResource RowDescStyle}" Text="完全展开时，封面嵌入歌词流并随节拍缩放，周围的歌词每一帧重新绕排" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="完全展开时，黑胶唱片嵌入左侧，歌词与卡片沿唱片弧线绕排并随播放旋转" />
                         </StackPanel>
                         <ToggleSwitch x:Name="FlowToggle" Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Toggled="OnToggleChanged" />
                     </Grid>
@@ -359,10 +420,26 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="锁定鼠标穿透（防误触）" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="开启后灵动岛保持收起且不再响应鼠标悬停或点击，适合全屏/顶部标签操作防误触" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="ClickThroughToggle" Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Toggled="OnToggleChanged" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="悬停展开延迟" />
                             <TextBlock Style="{StaticResource RowDescStyle}" Text="鼠标停留多久后展开（毫秒），避免路过时误触" />
                         </StackPanel>
-                        <Slider x:Name="HoverDelaySlider" Grid.Column="1" VerticalAlignment="Center" Maximum="800" Minimum="0" StepFrequency="20" ValueChanged="OnSliderChanged" />
+                        <StackPanel Grid.Column="1" Width="200" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock x:Name="HoverDelayValue" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" Text="120 ms" />
+                            <Slider x:Name="HoverDelaySlider" Maximum="800" Minimum="0" StepFrequency="20" ValueChanged="OnSliderChanged" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
@@ -376,7 +453,10 @@
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="离开收起延迟" />
                             <TextBlock Style="{StaticResource RowDescStyle}" Text="鼠标移开后多久收起（毫秒）" />
                         </StackPanel>
-                        <Slider x:Name="CollapseDelaySlider" Grid.Column="1" VerticalAlignment="Center" Maximum="2000" Minimum="0" StepFrequency="50" ValueChanged="OnSliderChanged" />
+                        <StackPanel Grid.Column="1" Width="200" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock x:Name="CollapseDelayValue" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" Text="450 ms" />
+                            <Slider x:Name="CollapseDelaySlider" Maximum="2000" Minimum="0" StepFrequency="50" ValueChanged="OnSliderChanged" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
@@ -531,7 +611,10 @@
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="调节步长" />
                             <TextBlock Style="{StaticResource RowDescStyle}" Text="每按一次快捷键 / 每格滚轮改变的音量（%）。在灵动岛上滚动滚轮即可调节" />
                         </StackPanel>
-                        <Slider x:Name="VolumeStepSlider" Grid.Column="1" VerticalAlignment="Center" Maximum="20" Minimum="1" StepFrequency="1" ValueChanged="OnSliderChanged" />
+                        <StackPanel Grid.Column="1" Width="200" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock x:Name="VolumeStepValue" HorizontalAlignment="Right" Style="{StaticResource CaptionTextBlockStyle}" Text="5%" />
+                            <Slider x:Name="VolumeStepSlider" Maximum="20" Minimum="1" StepFrequency="1" ValueChanged="OnSliderChanged" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
@@ -555,7 +638,7 @@
                     </Grid>
                 </Border>
 
-                <Border Style="{StaticResource CardStyle}">
+                <Border x:Name="TranslationCard" Style="{StaticResource CardStyle}">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -569,8 +652,57 @@
                     </Grid>
                 </Border>
 
-                <Border Style="{StaticResource CardStyle}">
+                <Border x:Name="RomajiCard" Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="显示罗马音（音译）" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="日韩歌曲在歌词下方显示音译（网易云支持时可用；与翻译同开时合并显示）" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="RomajiToggle" Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Toggled="OnToggleChanged" />
+                    </Grid>
+                </Border>
+
+                <Border x:Name="LyricProvidersCard" Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource RowTitleStyle}" Text="歌词来源与匹配偏好" />
+                                <TextBlock Style="{StaticResource RowDescStyle}" Text="勾选参与在线匹配的平台，并设置结果冲突时的优先侧重" />
+                            </StackPanel>
+                            <ComboBox x:Name="LyricPreferenceBox" Grid.Column="1" MinWidth="180" VerticalAlignment="Center" SelectionChanged="OnLyricPreferenceChanged">
+                                <ComboBoxItem Content="均衡（默认）" />
+                                <ComboBoxItem Content="优先逐字歌词" />
+                                <ComboBoxItem Content="优先含翻译" />
+                            </ComboBox>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="16">
+                            <CheckBox x:Name="NeteaseProviderBox" Content="网易云音乐" Click="OnLyricProviderChanged" />
+                            <CheckBox x:Name="QqProviderBox" Content="QQ音乐" Click="OnLyricProviderChanged" />
+                            <CheckBox x:Name="LrclibProviderBox" Content="LRCLIB" Click="OnLyricProviderChanged" />
+                            <CheckBox x:Name="KugouProviderBox" Content="酷狗音乐" Click="OnLyricProviderChanged" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="LyricTypographyCard" Style="{StaticResource CardStyle}">
                     <StackPanel Spacing="14">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="筛选字体" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="按名称关键词快速筛选下方中英文字体列表" />
+                        </StackPanel>
+                        <TextBox x:Name="LyricFontFilterBox" Grid.Column="1" Width="240" VerticalAlignment="Center"
+                            PlaceholderText="搜索已安装字体…" TextChanged="OnLyricFontFilterChanged" />
+                    </Grid>
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -656,6 +788,30 @@
                                 ToolTipService.ToolTip="原文与译文共同生效，保留逐字高亮和邻行渐隐" />
                         </StackPanel>
                     </Grid>
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="歌词字号" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="展开歌词主文本字号（12–28 pt），译文按比例自动缩放" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Width="240" Spacing="2">
+                            <TextBlock x:Name="LyricFontSizeValue" HorizontalAlignment="Right" Text="18 pt" />
+                            <Slider x:Name="LyricFontSizeSlider" Width="240" Minimum="12" Maximum="28" StepFrequency="1"
+                                ValueChanged="OnSliderChanged" AutomationProperties.Name="歌词字号" />
+                        </StackPanel>
+                    </Grid>
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="歌词区高度" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="完全展开时歌词区域显示高度（160–420 dp），高分辨率屏幕可适当调大" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Width="240" Spacing="2">
+                            <TextBlock x:Name="LyricsHeightValue" HorizontalAlignment="Right" Text="236 dp" />
+                            <Slider x:Name="LyricsHeightSlider" Width="240" Minimum="160" Maximum="420" StepFrequency="10"
+                                ValueChanged="OnSliderChanged" AutomationProperties.Name="歌词区高度" />
+                        </StackPanel>
+                    </Grid>
                     <Border Background="#18191D" CornerRadius="6" Padding="14,12">
                         <StackPanel Spacing="5">
                             <TextBlock x:Name="LyricFontPreview" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
@@ -665,7 +821,7 @@
                     </StackPanel>
                 </Border>
 
-                <Border Style="{StaticResource CardStyle}">
+                <Border x:Name="GlobalOffsetCard" Style="{StaticResource CardStyle}">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -675,7 +831,13 @@
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="所有歌曲的时间偏移" />
                             <TextBlock x:Name="OffsetDesc" Style="{StaticResource RowDescStyle}" Text="全局微调（毫秒，正值提前）；单首歌曲请使用下方校准" />
                         </StackPanel>
-                        <Slider x:Name="LyricOffsetSlider" Grid.Column="1" VerticalAlignment="Center" Maximum="2000" Minimum="-2000" StepFrequency="50" ValueChanged="OnSliderChanged" />
+                        <StackPanel Grid.Column="1" Width="200" VerticalAlignment="Center" Spacing="2">
+                            <Grid>
+                                <Button x:Name="ResetGlobalOffsetButton" Content="归零" Padding="6,1" FontSize="11" Click="OnResetGlobalOffsetClick" />
+                                <TextBlock x:Name="LyricOffsetValue" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Text="+0 ms" />
+                            </Grid>
+                            <Slider x:Name="LyricOffsetSlider" Maximum="2000" Minimum="-2000" StepFrequency="50" ValueChanged="OnSliderChanged" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
@@ -708,6 +870,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Name="ResetCalibrationButton" Content="重置本曲校准" Click="OnResetCalibrationClick" />
                             <Button x:Name="RefreshLyricsButton" Content="重新搜索" Click="OnRefreshLyricsClick" />
+                            <Button x:Name="SearchLyricsButton" Content="选择 / 手动搜词…" Click="OnSearchLyricsClick" />
                             <Button x:Name="ImportLyricsButton" Content="导入本地歌词" Click="OnImportLyricsClick" />
                         </StackPanel>
                         <Button x:Name="RemoveLocalLyricsButton" Content="移除本曲本地歌词，恢复在线匹配" Click="OnRemoveLocalLyricsClick" Visibility="Collapsed" />
@@ -722,10 +885,13 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="歌词缓存" />
-                            <TextBlock Style="{StaticResource RowDescStyle}" Text="清除在线缓存并重新获取，不删除本地歌词与单曲校准" />
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="歌词缓存与已保存条目" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="管理已保存的单曲时间校准与本地导入歌词，或清除在线歌词缓存" />
                         </StackPanel>
-                        <Button x:Name="ClearCacheButton" Grid.Column="1" VerticalAlignment="Center" Click="OnClearCacheClick" Content="清除缓存" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button x:Name="ManageSavedLyricsButton" Content="管理校准与本地歌词…" Click="OnManageSavedLyricsClick" />
+                            <Button x:Name="ClearCacheButton" Click="OnClearCacheClick" Content="清除缓存" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
@@ -734,7 +900,10 @@
                 </ScrollViewer>
                 <ScrollViewer x:Name="Page5" Padding="36,0,36,36" Visibility="Collapsed">
                     <StackPanel MaxWidth="820" Spacing="4">
-                <TextBlock Margin="0,8,0,10" Style="{StaticResource TitleTextBlockStyle}" Text="快捷键" />
+                <Grid Margin="0,8,0,10">
+                    <TextBlock VerticalAlignment="Center" Style="{StaticResource TitleTextBlockStyle}" Text="快捷键" />
+                    <Button x:Name="ResetHotkeysButton" HorizontalAlignment="Right" VerticalAlignment="Center" Content="恢复默认快捷键" Click="OnResetHotkeysClick" />
+                </Grid>
                 <TextBlock Margin="2,0,0,6" Style="{StaticResource RowDescStyle}" Text="点击按钮后按下新的组合键；Esc 取消，Backspace 清除。游戏中同样有效。" />
                 <StackPanel x:Name="HotkeyList" Spacing="4" />
 
@@ -786,6 +955,22 @@
                             <ToggleSwitch x:Name="AutoUpdateToggle" Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Toggled="OnToggleChanged" />
                         </Grid>
                         <HyperlinkButton Content="查看所有发布" NavigateUri="https://github.com/xqzh268/lalaland/releases" Padding="0" />
+                    </StackPanel>
+                </Border>
+                <Border Margin="0,4,0,0" Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="10">
+                        <TextBlock Style="{StaticResource RowTitleStyle}" Text="数据与故障排查" />
+                        <TextBlock Style="{StaticResource RowDescStyle}" Text="快速打开数据目录、导入或导出配置备份，或一键恢复出厂默认设置（不会删除已导入的本地歌词与在线缓存）" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="OpenDataDirButton" Content="打开配置与日志目录" Click="OnOpenDataDirClick" />
+                            <Button x:Name="OpenLyricsDirButton" Content="打开歌词与缓存目录" Click="OnOpenLyricsDirClick" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="ExportSettingsButton" Content="导出配置备份…" Click="OnExportSettingsClick" />
+                            <Button x:Name="ImportSettingsButton" Content="导入配置备份…" Click="OnImportSettingsClick" />
+                            <Button x:Name="ResetAllSettingsButton" Content="恢复全部默认设置" Click="OnResetAllSettingsClick" />
+                        </StackPanel>
+                        <TextBlock x:Name="DataActionStatus" Style="{StaticResource RowDescStyle}" Visibility="Collapsed" />
                     </StackPanel>
                 </Border>
                     </StackPanel>

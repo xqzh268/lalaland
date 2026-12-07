@@ -16,7 +16,7 @@ public static partial class YrcParser
     [GeneratedRegex(@"\((\d+),(\d+),\d+\)([^(]*)")]
     private static partial Regex WordRegex();
 
-    public static Lyrics Parse(string yrc, string? translationLrc, string source)
+    public static Lyrics Parse(string yrc, string? translationLrc, string source, string? romajiLrc = null)
     {
         var lines = new List<LyricLine>();
         foreach (var raw in yrc.Split('\n'))
@@ -49,25 +49,10 @@ public static partial class YrcParser
 
         lines.Sort((a, b) => a.Time.CompareTo(b.Time));
 
-        // Translations come as a regular LRC whose timestamps may differ slightly from the YRC line starts.
-        if (!string.IsNullOrWhiteSpace(translationLrc))
-        {
-            var translations = LrcParser.Parse(translationLrc, null, source).Lines;
-            var used = new HashSet<int>();
-            for (int i = 0; i < lines.Count; i++)
-            {
-                var match = translations
-                    .Select((line, index) => (Line: line, Index: index))
-                    .Where(t => !used.Contains(t.Index) && (t.Line.Time - lines[i].Time).Duration() < TimeSpan.FromMilliseconds(600) && t.Line.Text.Length > 0)
-                    .OrderBy(t => (t.Line.Time - lines[i].Time).Duration())
-                    .FirstOrDefault();
-                if (match.Line is not null && match.Line.Text != lines[i].Text)
-                {
-                    used.Add(match.Index);
-                    lines[i] = lines[i] with { Translation = match.Line.Text };
-                }
-            }
-        }
+        // Translations/romaji come as a regular LRC whose timestamps may differ slightly from the YRC line starts.
+        var tolerance = TimeSpan.FromMilliseconds(599);
+        LrcParser.AttachSecondary(lines, translationLrc, tolerance, (line, text) => line with { Translation = text });
+        LrcParser.AttachSecondary(lines, romajiLrc, tolerance, (line, text) => line with { Romaji = text });
 
         return new Lyrics(lines, true, source);
     }

@@ -54,16 +54,36 @@ public sealed class LyricFlowPanel : Grid
 
     private readonly Canvas _canvas = new();
     private readonly Grid _source = new();
+    private readonly Border _hoverHighlight = new()
+    {
+        CornerRadius = new CornerRadius(8),
+        Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x18, 255, 255, 255)),
+        Visibility = Visibility.Collapsed,
+        IsHitTestVisible = false,
+    };
+    private readonly TextBlock _hoverTime = new()
+    {
+        FontSize = 11,
+        Opacity = 0.55,
+        Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+        Visibility = Visibility.Collapsed,
+        IsHitTestVisible = false,
+    };
     private readonly TextShaper _mainShaper = new(null, 18, FontWeights.Bold);
     private readonly TextShaper _translationShaper = new(null, 13.5, FontWeights.Normal);
     private Brush _foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
     private readonly List<LineView> _lines = [];
     private readonly DispatcherQueueTimer _scrollTimer;
+    private readonly DispatcherQueueTimer _browseResetTimer;
     private readonly Canvas _edgeHost = new() { IsHitTestVisible = false };
     private EdgeLayer? _sharp, _blurTop, _blurBottom;
 
     private Lyrics _lyrics = Lyrics.Empty;
     private int _active = -1;
+    private int _hoveredIndex = -1;
+    private bool _manualBrowse;
+    private double _manualScrollOffset;
+    private bool _lightTheme;
     private double _scroll;
     private double _scrollTarget;
     private double _scrollFrom, _scrollTo;
@@ -76,6 +96,8 @@ public sealed class LyricFlowPanel : Grid
     private bool _live;
     private bool _sweepEnabled = true;
     private bool _plain;              // lyrics without timestamps: no current line, scroll follows playback progress
+    private bool _showTranslation;
+    private bool _showRomaji;
     private double _plainFocus;       // document y the plain view centres on
 
     // Circular obstacle in panel coordinates
@@ -87,6 +109,8 @@ public sealed class LyricFlowPanel : Grid
     public LyricFlowPanel()
     {
         Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent); // hit-testable for taps
+        _canvas.Children.Add(_hoverHighlight);
+        _canvas.Children.Add(_hoverTime);
         _source.Children.Add(_canvas);
         Children.Add(_source);
         Children.Add(_edgeHost);
@@ -104,6 +128,11 @@ public sealed class LyricFlowPanel : Grid
                 _scrollTimer.Stop(); // arrived: go idle
         };
 
+        _browseResetTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _browseResetTimer.Interval = TimeSpan.FromMilliseconds(2800);
+        _browseResetTimer.IsRepeating = false;
+        _browseResetTimer.Tick += (_, _) => EndManualBrowse();
+
         SizeChanged += (_, _) =>
         {
             _layoutDirty = true;
@@ -111,6 +140,8 @@ public sealed class LyricFlowPanel : Grid
             UpdateEdgeBands();
             if (Relayout(snap: !_live || !_scrollInitialized)) StartScroll();
         };
+        PointerMoved += OnPointerMoved;
+        PointerExited += (_, _) => ClearHover();
         PointerReleased += OnPointerReleased;
     }
 
@@ -215,16 +246,20 @@ public sealed class LyricFlowPanel : Grid
 
     // ---------------------------------------------------------------- configuration
 
-    public void SetFont(FontFamily? family) => SetFonts(family, family);
+    public void SetFont(FontFamily? family) => SetFonts(family, family, _mainShaper.FontSize);
 
-    public void SetFonts(FontFamily? chinese, FontFamily? english)
+    public void SetFonts(FontFamily? chinese, FontFamily? english) => SetFonts(chinese, english, _mainShaper.FontSize);
+
+    public void SetFonts(FontFamily? chinese, FontFamily? english, double mainFontSize)
     {
-        _mainShaper.Configure(chinese, english, 18, FontWeights.Bold);
-        _translationShaper.Configure(chinese, english, 13.5, FontWeights.Normal);
+        mainFontSize = Math.Clamp(mainFontSize, 12, 28);
+        double translationFontSize = Math.Round(mainFontSize * 0.75, 1);
+        _mainShaper.Configure(chinese, english, mainFontSize, FontWeights.Bold);
+        _translationShaper.Configure(chinese, english, translationFontSize, FontWeights.Normal);
         if (!_lyrics.IsEmpty)
         {
             int active = _active;
-            SetLyrics(_lyrics, _lines.Any(l => l.TranslationTokens is not null));
+            SetLyrics(_lyrics, _showTranslation, _showRomaji);
             if (active >= 0 && active < _lines.Count) SetActive(active, _lines[active].Line.Time, false);
         }
     }
@@ -240,6 +275,95 @@ public sealed class LyricFlowPanel : Grid
     }
 
     public void SetWordSweep(bool enabled) => _sweepEnabled = enabled;
+
+    public void SetLightTheme(bool light)
+    {
+        _lightTheme = light;
+        _hoverHighlight.Background = new SolidColorBrush(light
+            ? Windows.UI.Color.FromArgb(0x14, 0, 0, 0)
+            : Windows.UI.Color.FromArgb(0x18, 255, 255, 255));
+        _hoverTime.Foreground = new SolidColorBrush(light
+            ? Windows.UI.Color.FromArgb(255, 28, 28, 30)
+            : Microsoft.UI.Colors.White);
+    }
+
+    public bool HandleWheel(int wheelDelta)
+    {
+        if (!_live || _lines.Count == 0 || ActualHeight <= 0 || wheelDelta == 0)
+            return false;
+        double width = ActualWidth - 2 * SidePadding;
+        double anchor = ActualHeight * AnchorRatio;
+        if (_layoutDirty)
+        {
+            PrepareLayout(width, anchor);
+            _motionDirty = true;
+        }
+        double lineHeight = _mainShaper.LineHeight;
+        double baseTarget = _plain
+            ? Math.Clamp(_plainFocus - anchor, -anchor + lineHeight, Math.Max(-anchor + lineHeight, _documentHeight - anchor))
+            : _scrollTarget;
+        double minScroll = -anchor + lineHeight;
+        double maxScroll = Math.Max(minScroll, _documentHeight - anchor);
+
+        if (!_manualBrowse)
+        {
+            _manualScrollOffset = _scroll - baseTarget;
+            _manualBrowse = true;
+        }
+        double step = -(wheelDelta / 120.0) * 44;
+        _manualScrollOffset = Math.Clamp(_manualScrollOffset + step, minScroll - baseTarget, maxScroll - baseTarget);
+        _browseResetTimer.Stop();
+        _browseResetTimer.Start();
+
+        double focusDocY = baseTarget + _manualScrollOffset + anchor;
+        MaterializeAroundDocumentY(focusDocY);
+        _motionDirty = true;
+        if (Relayout(snap: false))
+            StartScroll();
+        return true;
+    }
+
+    private void EndManualBrowse()
+    {
+        _browseResetTimer.Stop();
+        if (!_manualBrowse)
+            return;
+        _manualBrowse = false;
+        _manualScrollOffset = 0;
+        if (_live)
+        {
+            if (_plain)
+                MaterializeAroundDocumentY(_plainFocus);
+            else
+                MaterializeAroundActive();
+            _motionDirty = true;
+            if (Relayout(snap: false))
+                StartScroll();
+        }
+    }
+
+    private void MaterializeAroundActive()
+    {
+        for (int i = 0; i < _lines.Count; i++)
+        {
+            bool near = _active >= 0 ? Math.Abs(i - _active) <= MaterializeRadius : i <= MaterializeRadius;
+            if (near) Materialize(_lines[i]);
+            else Release(_lines[i]);
+        }
+    }
+
+    private void MaterializeAroundDocumentY(double docY)
+    {
+        if (_lines.Count == 0) return;
+        int near = 0;
+        for (int i = 0; i < _lines.Count; i++)
+            if (_lines[i].Top <= docY) near = i;
+        for (int i = 0; i < _lines.Count; i++)
+        {
+            if (Math.Abs(i - near) <= MaterializeRadius + 2) Materialize(_lines[i]);
+            else Release(_lines[i]);
+        }
+    }
 
     /// <summary>
     /// Circle the text flows around (panel coordinates). Cheap to call at the beat rate: it only re-lays out when
@@ -266,24 +390,34 @@ public sealed class LyricFlowPanel : Grid
         else
         {
             _scrollTimer.Stop();
+            _browseResetTimer.Stop();
+            _manualBrowse = false;
+            _manualScrollOffset = 0;
+            ClearHover();
             Relayout(snap: true);
         }
     }
 
     // ---------------------------------------------------------------- content
 
-    public void SetLyrics(Lyrics lyrics, bool showTranslation)
+    public void SetLyrics(Lyrics lyrics, bool showTranslation, bool showRomaji = false)
     {
         foreach (var l in _lines)
             Release(l);
         _lines.Clear();
         _lyrics = lyrics;
+        _showTranslation = showTranslation;
+        _showRomaji = showRomaji;
         _active = -1;
         _scrollInitialized = false;
         _layoutDirty = true;
         _motionDirty = true;
         _transition.Snap();
         _scrollTimer.Stop();
+        _browseResetTimer.Stop();
+        _manualBrowse = false;
+        _manualScrollOffset = 0;
+        ClearHover();
         _plain = !lyrics.IsSynced;
         _plainFocus = 0;
 
@@ -291,8 +425,9 @@ public sealed class LyricFlowPanel : Grid
         foreach (var line in lyrics.Lines)
         {
             var view = new LineView { Line = line, Tokens = _mainShaper.Tokenize(line.DisplayText) };
-            if (showTranslation && !string.IsNullOrWhiteSpace(line.Translation))
-                view.TranslationTokens = _translationShaper.Tokenize(line.Translation!);
+            var secondary = line.SecondaryText(showTranslation, showRomaji);
+            if (!string.IsNullOrWhiteSpace(secondary))
+                view.TranslationTokens = _translationShaper.Tokenize(secondary);
             view.X = new double[view.Tokens.Count];
             view.Row = new int[view.Tokens.Count];
             view.TX = new double[view.TranslationTokens?.Count ?? 0];
@@ -318,13 +453,9 @@ public sealed class LyricFlowPanel : Grid
         _active = index;
         _layoutDirty = true;
 
-        // Visuals live only around the current line.
-        for (int i = 0; i < _lines.Count; i++)
-        {
-            bool near = index >= 0 ? Math.Abs(i - index) <= MaterializeRadius : i <= MaterializeRadius;
-            if (near) Materialize(_lines[i]);
-            else Release(_lines[i]);
-        }
+        // Visuals live only around the current line (unless browsing manually).
+        if (!_manualBrowse)
+            MaterializeAroundActive();
 
         for (int i = Math.Max(0, Math.Min(previous, index) - MaterializeRadius); i < _lines.Count && i <= Math.Max(previous, index) + MaterializeRadius; i++)
             ApplyEmphasis(i, animate: true);
@@ -394,8 +525,9 @@ public sealed class LyricFlowPanel : Grid
         _canvas.Children.Add(view.Main);
         if (view.TranslationTokens is not null)
         {
+            var secondary = view.Line.SecondaryText(_showTranslation, _showRomaji) ?? "";
             view.Translation = new SweepText { DimOpacity = 1, Opacity = 0.7 };
-            view.Translation.SetContent(view.Line.Translation!, view.TranslationTokens, _translationShaper, _foreground);
+            view.Translation.SetContent(secondary, view.TranslationTokens, _translationShaper, _foreground);
             view.Translation.SetLitAll(true);
             _canvas.Children.Add(view.Translation);
         }
@@ -460,9 +592,12 @@ public sealed class LyricFlowPanel : Grid
         }
 
         // Scroll so the current line's centre sits on the anchor.
-        double target = _plain
+        double baseTarget = _plain
             ? Math.Clamp(_plainFocus - anchor, -anchor + lineHeight, Math.Max(-anchor + lineHeight, _documentHeight - anchor))
             : _scrollTarget;
+        double minScroll = -anchor + lineHeight;
+        double maxScroll = Math.Max(minScroll, _documentHeight - anchor);
+        double target = _manualBrowse ? Math.Clamp(baseTarget + _manualScrollOffset, minScroll, maxScroll) : baseTarget;
         if (snap || !_scrollInitialized)
         {
             _scroll = target;
@@ -505,6 +640,7 @@ public sealed class LyricFlowPanel : Grid
             }
             PlaceLine(view);
         }
+        UpdateHoverVisual();
         return moving;
     }
 
@@ -657,14 +793,91 @@ public sealed class LyricFlowPanel : Grid
         }
     }
 
+    private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_live || _lines.Count == 0)
+        {
+            ClearHover();
+            return;
+        }
+        double y = e.GetCurrentPoint(this).Position.Y;
+        int hit = -1;
+        for (int i = 0; i < _lines.Count; i++)
+        {
+            var view = _lines[i];
+            if (view.Main is not null && view.Visible && y >= view.DisplayTop && y <= view.DisplayTop + view.DisplayHeight)
+            {
+                hit = i;
+                break;
+            }
+        }
+        if (hit != _hoveredIndex)
+        {
+            _hoveredIndex = hit;
+            UpdateHoverVisual();
+        }
+    }
+
+    private void ClearHover()
+    {
+        if (_hoveredIndex < 0 && _hoverHighlight.Visibility == Visibility.Collapsed)
+            return;
+        _hoveredIndex = -1;
+        _hoverHighlight.Visibility = Visibility.Collapsed;
+        _hoverTime.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateHoverVisual()
+    {
+        if (_hoveredIndex < 0 || _hoveredIndex >= _lines.Count || ActualWidth <= 0)
+        {
+            _hoverHighlight.Visibility = Visibility.Collapsed;
+            _hoverTime.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var view = _lines[_hoveredIndex];
+        if (view.Main is null || !view.Visible)
+        {
+            _hoverHighlight.Visibility = Visibility.Collapsed;
+            _hoverTime.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var slot = SlotForBand(view.DisplayTop, view.DisplayHeight, ActualWidth - 2 * SidePadding);
+        double left = Math.Max(SidePadding * 0.5, SidePadding + slot.Left - 6);
+        double right = ActualWidth - SidePadding * 0.5;
+        _hoverHighlight.Width = Math.Max(40, right - left);
+        _hoverHighlight.Height = Math.Max(20, view.DisplayHeight + 8);
+        Canvas.SetLeft(_hoverHighlight, left);
+        Canvas.SetTop(_hoverHighlight, view.DisplayTop - 4);
+        _hoverHighlight.Visibility = Visibility.Visible;
+
+        if (!_plain)
+        {
+            var t = view.Line.Time;
+            _hoverTime.Text = t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : $"{(int)t.TotalMinutes:D2}:{t.Seconds:D2}";
+            Canvas.SetLeft(_hoverTime, Math.Max(left + 6, right - 42));
+            Canvas.SetTop(_hoverTime, view.DisplayTop + 2);
+            _hoverTime.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _hoverTime.Visibility = Visibility.Collapsed;
+        }
+    }
+
     private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse &&
+            e.GetCurrentPoint(this).Properties.PointerUpdateKind != Microsoft.UI.Input.PointerUpdateKind.LeftButtonReleased)
+            return;
         double y = e.GetCurrentPoint(this).Position.Y;
         foreach (var view in _lines)
         {
             if (view.Main is not null && view.Visible && y >= view.DisplayTop && y <= view.DisplayTop + view.DisplayHeight)
             {
                 e.Handled = true;
+                ClearHover();
+                EndManualBrowse();
                 LineTapped?.Invoke(view.Line);
                 return;
             }

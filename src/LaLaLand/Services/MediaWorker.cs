@@ -6,9 +6,13 @@ using Microsoft.UI.Dispatching;
 
 namespace LaLaLand.Services;
 
-internal sealed record MediaWorkerRequest(int Id, string Command, PlayerSource Source, long PositionTicks = 0);
+public sealed record MediaSessionSummary(string SourceAppId, string Label, bool IsPlaying);
+
+internal sealed record MediaWorkerRequest(int Id, string Command, PlayerSource Source, long PositionTicks = 0, string? TargetAppId = null);
 internal sealed record MediaWorkerState(TrackInfo? Track, bool HasSession, bool IsPlaying, double Rate,
-    long PositionTicks, long PositionStamp, long DurationTicks, string? SourceAppId, bool ArtworkChanged, ArtworkData? Artwork);
+    long PositionTicks, long PositionStamp, long DurationTicks, string? SourceAppId, bool ArtworkChanged, ArtworkData? Artwork,
+    IReadOnlyList<MediaSessionSummary>? Sessions = null,
+    bool CanSeek = true, bool CanShuffle = false, bool IsShuffle = false, bool CanRepeat = false, int RepeatMode = 0);
 internal sealed record MediaWorkerMessage(string Kind, int Id = 0, MediaWorkerState? State = null, string? Result = null, string? Error = null);
 
 // Native SMTC failures stay in this disposable process. The UI receives only managed snapshots.
@@ -34,7 +38,8 @@ internal static class MediaWorker
             artworkInitialized = true;
             lastArtwork = service.Artwork?.Hash;
             Write(new("snapshot", State: new(service.Track, service.HasSession, service.IsPlaying, service.PlaybackRate,
-                service.Position.Ticks, Stopwatch.GetTimestamp(), service.Duration.Ticks, service.SourceAppId, changed, changed ? service.Artwork : null)));
+                service.Position.Ticks, Stopwatch.GetTimestamp(), service.Duration.Ticks, service.SourceAppId, changed, changed ? service.Artwork : null,
+                service.AvailableSessions, service.CanSeek, service.CanShuffle, service.IsShuffle, service.CanRepeat, service.RepeatMode)));
         }
         Task Dispatch(Func<Task> action)
         {
@@ -87,6 +92,9 @@ internal static class MediaWorker
                             case "next": await service!.NextAsync(); break;
                             case "previous": await service!.PreviousAsync(); break;
                             case "seek": await service!.SeekAsync(TimeSpan.FromTicks(request.PositionTicks)); break;
+                            case "select-session": if (request.TargetAppId is { Length: > 0 } targetApp) await service!.SelectSessionAppAsync(targetApp); Snapshot(); break;
+                            case "toggle-shuffle": await service!.ToggleShuffleAsync(); break;
+                            case "cycle-repeat": await service!.CycleRepeatAsync(); break;
 #if DEBUG
                             case "test-native-crash": ExitProcess(0xC0000374); break;
 #endif

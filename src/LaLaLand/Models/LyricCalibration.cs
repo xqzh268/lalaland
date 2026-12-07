@@ -4,7 +4,7 @@ using System.Text;
 namespace LaLaLand.Models;
 
 /// <summary>Maps the player's recording clock to a lyric clock, and inversely for line seeking.</summary>
-public sealed record LyricCalibration(int OffsetMs = 0, double TimeScale = 1)
+public sealed record LyricCalibration(int OffsetMs = 0, double TimeScale = 1, string? Title = null, string? Artist = null)
 {
     public static readonly LyricCalibration Default = new();
     public double SafeScale => double.IsFinite(TimeScale) ? Math.Clamp(TimeScale, 0.9, 1.1) : 1;
