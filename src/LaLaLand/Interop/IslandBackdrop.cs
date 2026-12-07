@@ -71,6 +71,13 @@ internal sealed class IslandBackdrop : SystemBackdrop
         base.OnTargetDisconnected(disconnectedTarget);
     }
 
+    protected override void OnDefaultSystemBackdropConfigurationChanged(ICompositionSupportsSystemBackdrop target, XamlRoot xamlRoot)
+    {
+        base.OnDefaultSystemBackdropConfigurationChanged(target, xamlRoot);
+        EnsureCompositor();
+        target.SystemBackdrop = _clearBrush;
+    }
+
     /// <summary>Creates the blur layer behind the window's XAML content.</summary>
     public void Attach(IntPtr hwnd)
     {

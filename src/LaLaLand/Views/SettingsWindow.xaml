@@ -973,6 +973,33 @@
                         <TextBlock x:Name="DataActionStatus" Style="{StaticResource RowDescStyle}" Visibility="Collapsed" />
                     </StackPanel>
                 </Border>
+                <Border Margin="0,4,0,0" Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="20">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Spacing="6">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="请作者喝一杯奶茶" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="LaLaLand 是免费开源的独立小工具。如果它让你的桌面与听歌体验更顺手，欢迎微信扫码支持作者持续维护与优化。" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" FontStyle="Italic" Text="“谢谢你使用我做的软件！”" />
+                        </StackPanel>
+                        <Border
+                            Grid.Column="1"
+                            Padding="6"
+                            VerticalAlignment="Center"
+                            Background="White"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10">
+                            <Image
+                                Width="188"
+                                Height="188"
+                                Source="ms-appx:///Assets/Sponsor.png"
+                                Stretch="Uniform" />
+                        </Border>
+                    </Grid>
+                </Border>
                     </StackPanel>
                 </ScrollViewer>
             </Grid>

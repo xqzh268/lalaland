@@ -258,8 +258,13 @@ public sealed partial class IslandWindow
 
     private void ApplyThemeChrome(bool light)
     {
-        Root.RequestedTheme = light ? ElementTheme.Light : ElementTheme.Dark;
+        // Keep Root (Window.Content) in Dark theme so WinUI 3 never paints an opaque #FFFFFF HWND/root surface
+        // inside SetWindowRgn under DwmEnableBlurBehindWindow; apply light/dark theme inside the clipped Island.
+        Island.RequestedTheme = light ? ElementTheme.Light : ElementTheme.Dark;
         var primary = new SolidColorBrush(light ? Color.FromArgb(255, 24, 24, 28) : Microsoft.UI.Colors.White);
+        var coverBg = new SolidColorBrush(light ? Color.FromArgb(0x14, 0, 0, 0) : Color.FromArgb(0x26, 255, 255, 255));
+        MiniCoverBorder.Background = CoverBorder.Background = coverBg;
+        CoverPlaceholder.Foreground = new SolidColorBrush(light ? Color.FromArgb(0x66, 0, 0, 0) : Color.FromArgb(0x80, 255, 255, 255));
         var btnStyle = (Style)Application.Current.Resources[light ? "IslandIconButtonLightStyle" : "IslandIconButtonStyle"];
         foreach (var btn in new[] { MiniPrevButton, MiniPlayButton, MiniNextButton, PinButton, FavoriteButton, LyricsButton,
                      ShuffleButton, PrevButton, PlayButton, NextButton, RepeatButton, OpenPlayerButton, MuteButton, LyricDelayButton, LyricAdvanceButton })

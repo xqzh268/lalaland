@@ -9,6 +9,8 @@
     <!--
         The window is sized for the largest state and stays put; only the island's rounded clip animates
         (on the compositor thread), and a window region keeps the transparent remainder click-through.
+        Keep Root (Window.Content) in Dark theme to preserve per-pixel transparency under DwmEnableBlurBehindWindow;
+        Light/Dark theming is applied to Island instead.
     -->
     <Grid x:Name="Root" Background="Transparent" RequestedTheme="Dark">
         <Grid x:Name="Host" HorizontalAlignment="Left" VerticalAlignment="Top">

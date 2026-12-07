@@ -23,7 +23,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <SatelliteResourceLanguages>en;zh-Hans</SatelliteResourceLanguages>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <Product>LaLaLand</Product>
     <!-- Keep the footprint small: server GC off, tiered PGO on -->
     <ServerGarbageCollector>false</ServerGarbageCollector>
@@ -43,5 +43,6 @@
   <ItemGroup>
     <Content Include="Assets\LaLaLand-v2.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\LaLaLand-v2.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Sponsor.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

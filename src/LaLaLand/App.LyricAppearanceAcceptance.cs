@@ -138,6 +138,22 @@ public partial class App
                 ReferenceEquals(islandInk, Field<Brush>(Field<LyricsPanel>(island, "LyricsView"), "_lyricBrush")));
             Settings.Changed -= CountGeneralChange;
             Settings.LyricPaintChanged -= CountPaintChange;
+            Settings.Update(s => s.Theme = IslandTheme.Light);
+            Check("light theme keeps window Root dark while applying light theme to Island",
+                Field<Grid>(island, "Root").RequestedTheme == ElementTheme.Dark &&
+                Field<Grid>(island, "Island").RequestedTheme == ElementTheme.Light);
+            if (Environment.GetEnvironmentVariable("LALALAND_CAPTURE_LIGHT_MS") is { } msText && int.TryParse(msText, out int holdMs) && holdMs > 0)
+            {
+                Settings.Changed -= ApplyPanelVisibility;
+                Settings.Update(s => { s.IsIslandVisible = true; s.HideWhenIdle = false; s.Material = IslandMaterial.Acrylic; s.OffsetY = 160; });
+                await Task.Delay(holdMs);
+                Settings.Update(s => { s.IsIslandVisible = false; s.HideWhenIdle = true; s.OffsetY = 10; });
+                Settings.Changed += ApplyPanelVisibility;
+            }
+            Settings.Update(s => s.Theme = IslandTheme.Dark);
+            Check("dark theme keeps Root dark and restores Island dark",
+                Field<Grid>(island, "Root").RequestedTheme == ElementTheme.Dark &&
+                Field<Grid>(island, "Island").RequestedTheme == ElementTheme.Dark);
             island.Shutdown();
             island = null;
             typeof(MediaService).GetMethod("SetArtwork", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(Media, new object?[] { null });
