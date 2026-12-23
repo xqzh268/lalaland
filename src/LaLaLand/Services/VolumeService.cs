@@ -206,13 +206,13 @@ public sealed class VolumeService
         private static SessionVolume? Wrap(IntPtr session)
         {
             var iid = IID_ISimpleAudioVolume;
-            if (Marshal.QueryInterface(session, ref iid, out var simple) == 0)
+            if (Marshal.QueryInterface(session, in iid, out var simple) == 0)
             {
                 try { return new Simple((ISimpleAudioVolume)Marshal.GetObjectForIUnknown(simple)); }
                 finally { Marshal.Release(simple); }
             }
             iid = IID_IChannelAudioVolume;
-            if (Marshal.QueryInterface(session, ref iid, out var channel) == 0)
+            if (Marshal.QueryInterface(session, in iid, out var channel) == 0)
             {
                 try { return new Channel((IChannelAudioVolume)Marshal.GetObjectForIUnknown(channel)); }
                 finally { Marshal.Release(channel); }

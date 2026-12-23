@@ -4,7 +4,7 @@
 
 Windows上的「灵动岛」风格音乐小组件。置顶显示当前歌曲，悬停展开封面、进度和播放控制，进一步展开同步歌词，让音乐信息留在桌面触手可及的位置。
 
-使用C#、.NET 8、WinUI 3和Win2D开发，当前项目版本为0.4.1。媒体信息来自Windows系统媒体会话，默认优先Apple Music，也可跟随系统当前播放器。播放器需要提供系统媒体信息；各播放器的封面、跳转和控制能力可能不同。支持跟随系统当前媒体，也可在设置中锁定 Apple Music、Spotify、网易云音乐、QQ音乐或酷狗音乐。
+使用C#、.NET 10、WinUI 3和Win2D开发，当前项目版本为0.4.1。媒体信息来自Windows系统媒体会话，默认优先Apple Music，也可跟随系统当前播放器。播放器需要提供系统媒体信息；各播放器的封面、跳转和控制能力可能不同。支持跟随系统当前媒体，也可在设置中锁定 Apple Music、Spotify、网易云音乐、QQ音乐或酷狗音乐。
 
 ## 功能概览
 
@@ -22,14 +22,14 @@ Windows上的「灵动岛」风格音乐小组件。置顶显示当前歌曲，�
 
 ### 从源码构建
 
-需要Windows开发环境、.NET 8 SDK和可访问NuGet的网络。系统最低目标为Windows 10 2004（19041），推荐Windows 11；当前构建目标使用Windows SDK 22621。以下命令在PowerShell中执行：
+需要Windows开发环境、.NET 10 SDK和可访问NuGet的网络。系统最低目标为Windows 10 2004（19041），推荐Windows 11；当前构建目标使用Windows SDK 22621。以下命令在PowerShell中执行：
 
 ```powershell
 git clone https://github.com/xqzh268/lalaland.git
 cd lalaland
 dotnet restore src/LaLaLand/LaLaLand.csproj -p:Platform=x64
 dotnet build src/LaLaLand/LaLaLand.csproj -c Debug -p:Platform=x64
-& ./src/LaLaLand/bin/x64/Debug/net8.0-windows10.0.22621.0/win-x64/LaLaLand.exe
+& ./src/LaLaLand/bin/x64/Debug/net10.0-windows10.0.22621.0/win-x64/LaLaLand.exe
 ```
 
 应用启动后驻留托盘。先在播放器中播放一首歌；默认启用「空闲时隐藏」，没有可用媒体会话时可能看不到岛。右键托盘打开设置，`Ctrl+Alt+H`切换显示。再次运行应用会打开已有实例的设置窗口。
@@ -45,7 +45,7 @@ dotnet publish src/LaLaLand/LaLaLand.csproj -c Release -p:Platform=x64 -r win-x6
 
 正式发布使用[Velopack](https://velopack.io)，Release页面提供两种包：`LaLaLandApp-win-Portable.zip`（推荐）解压到任意位置（例如D盘）即可运行；`LaLaLandApp-win-Setup.exe`安装到`%LOCALAPPDATA%`，需要换位置时可用`Setup.exe --installto <目录>`。两种包都在设置→关于中检查、下载并安装新版本，也可开启后台自动检查，更新**直接覆盖软件当前所在目录**，不会迁移到C盘。维护者用`tools/package-release.ps1`生成安装包与更新包，详见[开发与发布](docs/development.md)。
 
-默认发布包含Windows App SDK，**仍需要目标电脑安装.NET 8 Runtime**（.NET 8 Desktop Runtime也可满足）。分发时保留整个目录，不能只复制EXE。生成含.NET运行时的目录及ARM64构建方法见[开发与发布](docs/development.md)。
+默认发布包含Windows App SDK，**仍需要目标电脑安装.NET 10 Runtime**（.NET 10 Desktop Runtime也可满足）。分发时保留整个目录，不能只复制EXE。生成含.NET运行时的目录及ARM64构建方法见[开发与发布](docs/development.md)。
 
 ### 默认快捷键
 

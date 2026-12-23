@@ -12,7 +12,7 @@ foreach ($action in @('PlayPause','Next','Previous','ToggleFavorite','ToggleLyri
 @{ IsIslandVisible = $false; LyricsEnabled = $false; Hotkeys = $hotkeys } | ConvertTo-Json -Depth 3 |
     Set-Content -LiteralPath (Join-Path $testDirectory 'settings.json') -Encoding utf8
 $info = New-Object Diagnostics.ProcessStartInfo
-$info.FileName = Join-Path $projectRoot 'src/LaLaLand/bin/x64/Debug/net8.0-windows10.0.22621.0/win-x64/LaLaLand.exe'
+$info.FileName = Join-Path $projectRoot 'src/LaLaLand/bin/x64/Debug/net10.0-windows10.0.22621.0/win-x64/LaLaLand.exe'
 $info.WorkingDirectory = Split-Path -Path $info.FileName -Parent
 $info.UseShellExecute = $false
 $info.CreateNoWindow = $true

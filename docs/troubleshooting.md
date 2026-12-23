@@ -54,7 +54,7 @@ TXT没有时间轴，普通LRC只有逐行时间戳时逐字推进为估算。�
 
 ## EXE无法启动或资源加载失败
 
-默认发布需要.NET 8 Runtime，与系统已有.NET 6/7/10不能混为同一个运行时要求。执行`dotnet --list-runtimes`确认`Microsoft.NETCore.App 8.x`，或使用[含.NET运行时的发布目录](development.md#包含net运行时)。
+默认发布需要.NET 10 Runtime，与系统已有.NET 6/7/8不能混为同一个运行时要求。执行`dotnet --list-runtimes`确认`Microsoft.NETCore.App 10.x`，或使用[含.NET运行时的发布目录](development.md#包含net运行时)。
 
 确认使用匹配的x64/ARM64目录，并保留全部DLL、PRI、配置和Assets。出现找不到XAML资源等问题时重新发布完整目录，不要只替换EXE或一个DLL。
 
