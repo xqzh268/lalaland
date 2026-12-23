@@ -107,8 +107,10 @@ public partial class App : Application
         if (PanelAcceptanceDirectory is { } lyricTestDirectory)
             Lyrics = new LyricsService(cacheDirectory: Path.Combine(lyricTestDirectory, "lyrics"));
 #endif
-        SyncLyricsOptions();
+        SyncLyricsOptions(SettingsArea.All);
         Settings.Changed += SyncLyricsOptions;
+        SyncMotion();
+        Settings.Changed += OnMotionSettingChanged;
         Volume = new VolumeService(() => Settings.Current.PlayerVolumes);
         // Only persisted: a volume change must not make every listener rebuild (Settings.Update would).
         Volume.MemoryChanged += () => _dispatcher.TryEnqueue(Settings.SaveSoon);
@@ -119,7 +121,7 @@ public partial class App : Application
         Hotkeys.Pressed += OnHotkey;
 
         Settings.Changed += ApplyPanelVisibility;
-        ApplyPanelVisibility();
+        ApplyPanelVisibility(SettingsArea.All);
 
         _tray = new TrayIcon(_messageWindow) { MenuProvider = BuildTrayMenu };
         _tray.LeftClick += TogglePanelVisibility;
@@ -142,6 +144,7 @@ public partial class App : Application
             Log.Error("Media session manager unavailable", ex);
         }
 
+        Updates.FoundInBackground += version => _dispatcher.TryEnqueue(() => AnnounceUpdate(version));
         Updates.StartBackgroundChecks(() => Settings.Current.AutoCheckUpdates);
         Trimmer = new MemoryTrimmer(_dispatcher);
         Trimmer.Schedule(TimeSpan.FromSeconds(8));
@@ -160,6 +163,8 @@ public partial class App : Application
         {
             if (Environment.GetEnvironmentVariable("LALALAND_LYRIC_STABILITY_TEST") is { Length: > 0 } stabilityMode)
                 await RunLyricStabilityAcceptanceAsync(stabilityMode);
+            else if (Environment.GetEnvironmentVariable("LALALAND_EXPERIENCE_TEST") == "1")
+                await RunExperienceAcceptanceAsync();
             else if (Environment.GetEnvironmentVariable("LALALAND_LYRIC_APPEARANCE_TEST") == "1")
                 await RunLyricAppearanceAcceptanceAsync();
             else if (Environment.GetEnvironmentVariable("LALALAND_LYRIC_LAYOUT_FIXTURE") is { Length: > 0 } lyricFixture)
@@ -192,7 +197,44 @@ public partial class App : Application
         // Resolution / DPI / taskbar changes move the work area.
         if (msg is Native.WM_DISPLAYCHANGE or Native.WM_SETTINGCHANGE && _island is not null)
             _dispatcher.TryEnqueue(() => _island?.UpdatePlacement());
+        if (msg == Native.WM_SETTINGCHANGE)
+            _dispatcher.TryEnqueue(() =>
+            {
+                if (SyncMotion())
+                    _island?.OnMotionChanged();
+            });
         return null;
+    }
+
+    private void OnMotionSettingChanged(SettingsArea areas)
+    {
+        if (areas.HasFlag(SettingsArea.Motion))
+            SyncMotion(); // subscribed before the island, which then reads the new value
+    }
+
+    /// <returns>True when the effective preference changed.</returns>
+    private static bool SyncMotion()
+    {
+        bool reduced = Settings.Current.Motion switch
+        {
+            MotionPreference.Full => false,
+            MotionPreference.Reduced => true,
+            _ => !Native.AreSystemAnimationsEnabled(),
+        };
+        if (reduced == Controls.Anim.Reduced)
+            return false;
+        Controls.Anim.Reduced = reduced;
+        return true;
+    }
+
+    /// <summary>Tells the user about a new version, once per version.</summary>
+    private void AnnounceUpdate(string version)
+    {
+        if (Settings.Current.NotifiedUpdateVersion == version)
+            return;
+        Settings.Current.NotifiedUpdateVersion = version;
+        Settings.SaveSoon();
+        _tray.ShowBalloon($"LaLaLand {version} 可以更新了", "点击查看更新内容并安装，也可以稍后在设置 → 关于中更新。", () => OpenSettings(about: true));
     }
 
     private void OnHotkey(HotkeyAction action)
@@ -244,8 +286,10 @@ public partial class App : Application
 
     public static void ArmIslandDrag() => ((App)Current)._island?.ArmDragPositioning();
 
-    private void SyncLyricsOptions()
+    private void SyncLyricsOptions(SettingsArea areas)
     {
+        if (!areas.HasFlag(SettingsArea.LyricSources))
+            return;
         var s = Settings.Current;
         Lyrics.Options = new LyricLookupOptions(
             s.EnableNeteaseLyrics,
@@ -257,8 +301,10 @@ public partial class App : Application
 
     private void TogglePanelVisibility() => Settings.Update(s => s.IsIslandVisible = !s.IsIslandVisible);
 
-    private void ApplyPanelVisibility()
+    private void ApplyPanelVisibility(SettingsArea areas)
     {
+        if (!areas.HasFlag(SettingsArea.Visibility))
+            return;
         if (Settings.Current.IsIslandVisible)
         {
             if (_island is null)
@@ -266,6 +312,7 @@ public partial class App : Application
                 _island = new IslandWindow(Settings, Media, Lyrics, AppleMusic, Volume);
                 _island.ContextMenuProvider = BuildIslandContextMenu;
                 _island.OpenSettingsRequested += OpenSettingsPage;
+                _island.NoticeFallback = ShowTrayNotice;
                 Log.Info("Panel enabled");
             }
         }
@@ -273,7 +320,7 @@ public partial class App : Application
         {
             // Destroy the window rather than keeping a hidden compositor, timers and audio capture alive.
             _island = null;
-            island.ContextMenuProvider = null;
+            island.ContextMenuProvider = null; // NoticeFallback stays: a favourite may still be in progress
             island.OpenSettingsRequested -= OpenSettingsPage;
             island.Shutdown();
             Trimmer?.Schedule(TimeSpan.FromSeconds(1));
@@ -281,11 +328,17 @@ public partial class App : Application
         }
     }
 
-    private static async Task ToggleHiddenFavoriteAsync()
+    private void ShowTrayNotice(string text) => _tray.ShowBalloon("LaLaLand", text);
+
+    private async Task ToggleHiddenFavoriteAsync()
     {
         var source = await Media.GetControlSourceAppIdAsync();
-        if (FavoriteService.Supports(source))
-            await Favorites.ToggleAsync(source);
+        if (string.IsNullOrEmpty(source))
+            return; // nothing is playing
+        if (!FavoriteService.Supports(source))
+            ShowTrayNotice(FavoriteService.UnsupportedMessage);
+        else if (await Favorites.ToggleAsync(source) == AppleMusicAutomation.ToggleResult.Failed)
+            ShowTrayNotice(FavoriteService.FailedMessage(source));
     }
 
     private static readonly StepCoalescer HiddenVolumeSteps = new();
@@ -481,6 +534,7 @@ public partial class App : Application
         Hotkeys.Dispose();
         Settings.Changed -= ApplyPanelVisibility;
         Settings.Changed -= SyncLyricsOptions;
+        Settings.Changed -= OnMotionSettingChanged;
         Media.TrackChanged -= UpdateTrayTooltip;
         Media.WorkerFaultChanged -= UpdateTrayTooltip;
         _tray.Dispose();

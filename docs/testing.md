@@ -28,7 +28,7 @@ dotnet run --project tests/LaLaLand.Lyrics.Tests/LaLaLand.Lyrics.Tests.csproj -c
 dotnet run --project tests/LaLaLand.Settings.Tests/LaLaLand.Settings.Tests.csproj -c Release
 ```
 
-同为控制台执行器，覆盖播放器键映射、音量记忆的恢复与采纳、音量增量合并，以及损坏或被占用配置文件的备份与逐项恢复；不访问真实音频会话和用户配置。
+同为控制台执行器，覆盖播放器键映射、音量记忆的恢复与采纳、音量增量合并，设置变更范围的识别与复制，以及损坏或被占用配置文件的备份与逐项恢复；不访问真实音频会话和用户配置。
 
 ## Windows集成检查
 
@@ -38,6 +38,7 @@ dotnet run --project tests/LaLaLand.Settings.Tests/LaLaLand.Settings.Tests.cspro
 | --- | --- | --- |
 | `tools/test-hidden-panel.ps1` | 隐藏启动、窗口释放、动画/音频停止、快捷键恢复、设置同步、快速切换与保存 | 可用全局测试快捷键；不执行实际播放控制 |
 | `tools/test-lyric-appearance.ps1` | 实际设置控件、字体迁移与分段、封面取色、白色回退、自定义色、混色/透明度、高亮保持与保存 | Windows字体与WinUI桌面 |
+| `tools/test-experience.ps1` | 逐项修改设置，比较局部刷新与完整刷新后的窗口是否一致；减少动画、收藏提示、更新通知点击、无障碍名称 | WinUI桌面；不联网、不操作播放器 |
 | `tools/test-lyric-stability.ps1 -Mode status` | 340/400/600宽度下空状态与唱片避让、封面颜色传输、时钟延迟补偿 | 无需实际播放器 |
 | `tools/test-lyric-stability.ps1 -Mode lookup` | 标题先到、时长后修正时恢复查询，普通位置更新不追加请求 | 使用测试歌词来源 |
 | `tools/test-lyric-stability.ps1 -Mode fonts` | 120次字体切换与强制GC | 本机字体；可用字体随电脑不同 |

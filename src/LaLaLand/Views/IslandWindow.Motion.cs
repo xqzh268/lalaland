@@ -4,6 +4,7 @@ using LaLaLand.Models;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Shapes;
 
@@ -263,17 +264,18 @@ public sealed partial class IslandWindow
 
         bool wasCollapsed = from == IslandState.Collapsed;
         bool isCollapsed = target == IslandState.Collapsed;
+        // Without movement the outgoing layer just fades; the incoming one always ends at full size.
         if (wasCollapsed && !isCollapsed)
         {
             Anim.Fade(CollapsedLayer, 0, 140);
-            Anim.Scale(CollapsedLayer, new Vector3(0.9f, 0.9f, 1), 220);
+            if (!Anim.Reduced) Anim.Scale(CollapsedLayer, new Vector3(0.9f, 0.9f, 1), 220);
             Anim.Fade(ExpandedLayer, 1, 320, delayMs: 70);
             Anim.Scale(ExpandedLayer, Vector3.One, 520, delayMs: 30, easing: _expandEasing, from: new Vector3(0.9f, 0.9f, 1));
         }
         else if (!wasCollapsed && isCollapsed)
         {
             Anim.Fade(ExpandedLayer, 0, 150);
-            Anim.Scale(ExpandedLayer, new Vector3(0.94f, 0.94f, 1), 240);
+            if (!Anim.Reduced) Anim.Scale(ExpandedLayer, new Vector3(0.94f, 0.94f, 1), 240);
             Anim.Fade(CollapsedLayer, 1, 300, delayMs: 150);
             Anim.Scale(CollapsedLayer, Vector3.One, 420, delayMs: 120, from: new Vector3(0.88f, 0.88f, 1));
         }
@@ -292,6 +294,11 @@ public sealed partial class IslandWindow
 
     private void AnimateShape(string property, double value, double durationMs, bool growing)
     {
+        if (Anim.Reduced)
+        {
+            SetShape(property, value);
+            return;
+        }
         NoteShape(property, value, durationMs);
         _backdrop.Animate(property, (float)value, TimeSpan.FromMilliseconds(durationMs),
             growing ? ExpandCp1 : CollapseCp1, growing ? ExpandCp2 : CollapseCp2);
@@ -300,6 +307,26 @@ public sealed partial class IslandWindow
         a.InsertKeyFrame(1f, (float)value, growing ? _expandEasing : _collapseEasing);
         a.Duration = TimeSpan.FromMilliseconds(durationMs);
         _shape.StartAnimation(property, a);
+    }
+
+    private void SetShape(string property, double value)
+    {
+        _shape.StopAnimation(property);
+        _shape.InsertScalar(property, (float)value);
+        _backdrop.Set(property, (float)value);
+        NoteShape(property, value, 0);
+    }
+
+    /// <summary>Beat-driven and looping movement is allowed: no game on our display, and the user has not asked for less.</summary>
+    private bool AmbientMotion => !LightweightMode && !Anim.Reduced;
+
+    /// <summary>The animation preference (or Windows' own switch) changed.</summary>
+    public void OnMotionChanged()
+    {
+        if (_allowClose)
+            return;
+        UpdateVisualizer(); // also starts or stops the audio capture
+        EnsureFrames();     // the record may spin again
     }
 
     // ---------------------------------------------------------------- pointer & commands
@@ -357,6 +384,7 @@ public sealed partial class IslandWindow
         bool light = IsLightContent;
         PinGlyph.Foreground = pinned ? _accentBrush : new Microsoft.UI.Xaml.Media.SolidColorBrush(light ? Windows.UI.Color.FromArgb(255, 24, 24, 28) : Microsoft.UI.Colors.White);
         Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(PinButton, pinned ? "取消置顶" : "置顶面板：移开鼠标也不收起");
+        AutomationProperties.SetName(PinButton, pinned ? "取消置顶" : "置顶面板");
         if (pinned)
             _collapseTimer.Stop();
         else if (!_pointerInside && _state != IslandState.Collapsed)
@@ -404,7 +432,7 @@ public sealed partial class IslandWindow
     {
         bool visible = MiniVisualizer.Visibility == Microsoft.UI.Xaml.Visibility.Visible;
         // Moving bars force a recomposition every refresh: off in game mode.
-        bool animate = visible && _isShown && _media.IsPlaying && _state == IslandState.Collapsed && !LightweightMode;
+        bool animate = visible && _isShown && _media.IsPlaying && _state == IslandState.Collapsed && AmbientMotion;
 
         for (int i = 0; i < MiniVisualizer.Children.Count; i++)
         {

@@ -178,7 +178,7 @@ public sealed partial class IslandWindow
     {
         _morphTimer.Stop();
         _pendingMorph = null;
-        if (_state != IslandState.Collapsed || Style == CollapsedStyle.CoverAndControls || nextIndex >= _lyrics.Lines.Count)
+        if (_state != IslandState.Collapsed || _notice is not null || Style == CollapsedStyle.CoverAndControls || nextIndex >= _lyrics.Lines.Count)
             return;
         if (!FitEnabled && !_settings.Current.CollapsedShowTranslation)
             return;
@@ -222,10 +222,7 @@ public sealed partial class IslandWindow
         {
             foreach (var (name, value) in new[] { ("W", w), ("H", h), ("R", r) })
             {
-                _shape.StopAnimation(name);
-                _shape.InsertScalar(name, (float)value);
-                _backdrop.Set(name, (float)value);
-                NoteShape(name, value, 0);
+                SetShape(name, value);
             }
         }
     }

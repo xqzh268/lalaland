@@ -115,6 +115,9 @@ public sealed class SettingsStore(string path, bool persist, Action<string, Exce
         settings.PlayerVolumes = volumes;
         settings.SolidColor ??= new AppSettings().SolidColor;
         settings.LyricFontFamily ??= "";
+        settings.NotifiedUpdateVersion ??= "";
+        if (!Enum.IsDefined(settings.Motion))
+            settings.Motion = MotionPreference.System;
         settings.LyricChineseFontFamily ??= settings.LyricFontFamily;
         settings.LyricEnglishFontFamily ??= settings.LyricFontFamily;
         settings.LyricFontColor = Controls.LyricColors.Hex(Controls.LyricColors.Parse(settings.LyricFontColor));

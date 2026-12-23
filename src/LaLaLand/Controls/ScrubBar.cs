@@ -1,6 +1,8 @@
 using System.Numerics;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -13,7 +15,7 @@ namespace LaLaLand.Controls;
 /// value and only commits on release. Fill and knob are composition-driven, and the knob follows the fill via an
 /// expression, so a playing progress bar needs a single linear animation and no per-frame work.
 /// </summary>
-public sealed class ScrubBar : Grid
+public sealed partial class ScrubBar : Grid
 {
     private const float KnobSize = 12;
     private const float HoverThickness = 1.75f;
@@ -82,6 +84,35 @@ public sealed class ScrubBar : Grid
         PointerMoved += OnMoved;
         PointerReleased += OnReleased;
         PointerCaptureLost += (_, _) => EndDrag(commit: false);
+    }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+
+    /// <summary>Exposes the bar as a 0–100 slider; setting it equals clicking that position.</summary>
+    private sealed partial class Peer(ScrubBar owner) : FrameworkElementAutomationPeer(owner), IRangeValueProvider
+    {
+        private ScrubBar Bar => (ScrubBar)Owner;
+
+        public bool IsReadOnly => !Bar.IsHitTestVisible;
+        public double Minimum => 0;
+        public double Maximum => 100;
+        public double SmallChange => 5;
+        public double LargeChange => 10;
+        public double Value => Math.Round(Bar._value * 100, 1);
+
+        public void SetValue(double value)
+        {
+            if (IsReadOnly || Bar._dragging || !double.IsFinite(value))
+                return;
+            Bar.SetValue(value / 100);
+            Bar.Committed?.Invoke(Bar._value);
+        }
+
+        protected override object GetPatternCore(PatternInterface pattern) =>
+            pattern == PatternInterface.RangeValue ? this : base.GetPatternCore(pattern);
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Slider;
+        protected override string GetClassNameCore() => nameof(ScrubBar);
+        protected override IList<AutomationPeer> GetChildrenCore() => [];
     }
 
     public void SetTheme(bool light)

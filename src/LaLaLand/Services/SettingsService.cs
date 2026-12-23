@@ -24,11 +24,12 @@ public sealed class SettingsService
     public AppSettings Current { get; }
     public bool IsFirstRun { get; }
 
-    /// <summary>Raised on the UI thread after general settings change.</summary>
-    public event Action? Changed;
+    /// <summary>Raised on the UI thread after general settings change, with the areas that did.</summary>
+    public event Action<SettingsArea>? Changed;
     /// <summary>Foreground-only changes; listeners can update ink without rebuilding layout or playback.</summary>
     public event Action? LyricPaintChanged;
     private readonly bool _persist;
+    private readonly SettingsTracker _tracker;
 
     public SettingsService(DispatcherQueue dispatcher, bool persist = true)
     {
@@ -38,6 +39,7 @@ public sealed class SettingsService
         // A non-persisting instance (media worker) writes nothing, so it does not log either.
         _store = new SettingsStore(path, persist, persist ? Log.Error : null);
         Current = _store.Load();
+        _tracker = new SettingsTracker(Current);
 
         _saveTimer = dispatcher.CreateTimer();
         _saveTimer.Interval = TimeSpan.FromMilliseconds(600);
@@ -45,11 +47,12 @@ public sealed class SettingsService
         _saveTimer.Tick += (_, _) => SaveNow();
     }
 
-    /// <summary>Applies a mutation, notifies listeners and schedules a debounced save.</summary>
+    /// <summary>Applies a mutation, tells listeners what changed (if anything did) and schedules a debounced save.</summary>
     public void Update(Action<AppSettings> mutate)
     {
         mutate(Current);
-        Changed?.Invoke();
+        if (_tracker.TakeChanges(Current) is var areas and not SettingsArea.None)
+            Changed?.Invoke(areas);
         ScheduleSave();
     }
 
@@ -105,10 +108,7 @@ public sealed class SettingsService
             }
             SettingsStore.Normalize(imported);
             _store.AllowReplace();
-            Current.CopyFrom(imported);
-            Changed?.Invoke();
-            LyricPaintChanged?.Invoke();
-            SaveNow();
+            ReplaceAll(imported);
             error = null;
             return true;
         }
@@ -124,8 +124,14 @@ public sealed class SettingsService
         var defaults = new AppSettings();
         SettingsStore.Normalize(defaults);
         _store.AllowReplace();
-        Current.CopyFrom(defaults);
-        Changed?.Invoke();
+        ReplaceAll(defaults);
+    }
+
+    private void ReplaceAll(AppSettings source)
+    {
+        Current.CopyFrom(source);
+        _tracker.TakeChanges(Current);
+        Changed?.Invoke(SettingsArea.All);
         LyricPaintChanged?.Invoke();
         SaveNow();
     }

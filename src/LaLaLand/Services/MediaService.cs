@@ -173,7 +173,7 @@ public sealed partial class MediaService : IDisposable
     private PlayerSource _selectedFor;
 
     /// <summary>Only the player-source setting affects session selection; ignore every other change.</summary>
-    private void OnSettingsChanged()
+    private void OnSettingsChanged(SettingsArea areas)
     {
         if (!_settings.Current.IsIslandVisible)
         {

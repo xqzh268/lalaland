@@ -24,7 +24,7 @@ public sealed class HotkeyService : IDisposable
         _window = window;
         _settings = settings;
         _window.MessageReceived += OnMessage;
-        _settings.Changed += Apply;
+        _settings.Changed += OnSettingsChanged;
         Apply();
     }
 
@@ -39,6 +39,12 @@ public sealed class HotkeyService : IDisposable
     {
         _suspended = false;
         Apply();
+    }
+
+    private void OnSettingsChanged(SettingsArea areas)
+    {
+        if (areas.HasFlag(SettingsArea.Hotkeys))
+            Apply();
     }
 
     private void Apply()
@@ -94,7 +100,7 @@ public sealed class HotkeyService : IDisposable
 
     public void Dispose()
     {
-        _settings.Changed -= Apply;
+        _settings.Changed -= OnSettingsChanged;
         _window.MessageReceived -= OnMessage;
         UnregisterAll();
     }

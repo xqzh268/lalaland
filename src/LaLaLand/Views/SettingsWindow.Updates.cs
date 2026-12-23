@@ -1,5 +1,7 @@
 using LaLaLand.Services;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
 
 namespace LaLaLand.Views;
 
@@ -27,6 +29,8 @@ public sealed partial class SettingsWindow
         if (!string.IsNullOrEmpty(updates.Status)) UpdateStatusText.Text = updates.Status;
         bool available = updates.AvailableVersion is not null;
         InstallUpdateButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        AboutNavItem.InfoBadge = available ? AboutNavItem.InfoBadge ?? new InfoBadge() : null;
+        AutomationProperties.SetName(AboutNavItem, available ? "关于，有新版本" : "关于");
         InstallUpdateButton.Content = updates.UpdateReady ? "重启并安装" : "下载并更新";
         var notes = updates.ReleaseNotes?.Trim();
         UpdateNotesText.Text = notes ?? "";

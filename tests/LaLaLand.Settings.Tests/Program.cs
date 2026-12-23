@@ -331,6 +331,42 @@ internal static class Program
                 Check(!json.RootElement.TryGetProperty("PlayerVolume", out _) &&
                     Near(json.RootElement.GetProperty("PlayerVolumes").GetProperty("spotify").GetDouble(), 0.4), "shape");
             })),
+
+            // ---------------------------------------------------------------- change areas
+            ("every setting belongs to an area and is copied", () => Sync(() => {
+                var names = typeof(AppSettings).GetProperties().Select(p => p.Name).ToArray();
+                Check(names.Order().SequenceEqual(SettingsTracker.Fields.Select(f => f.Name).Order()),
+                    "unlisted: " + string.Join(",", names.Except(SettingsTracker.Fields.Select(f => f.Name))));
+                foreach (var property in typeof(AppSettings).GetProperties())
+                {
+                    var changed = Changed(property);
+                    var tracker = new SettingsTracker(new AppSettings());
+                    var expected = SettingsTracker.Fields.Single(f => f.Name == property.Name).Area;
+                    Check(tracker.TakeChanges(changed) == expected, $"{property.Name} not reported");
+                    Check(tracker.TakeChanges(changed) == SettingsArea.None, $"{property.Name} reported twice");
+                    var copy = new AppSettings();
+                    copy.CopyFrom(changed);
+                    Check(JsonSerializer.Serialize(copy) == JsonSerializer.Serialize(changed), $"CopyFrom drops {property.Name}");
+                }
+            })),
+            ("in-place edits of dictionaries are noticed", () => Sync(() => {
+                var s = new AppSettings();
+                var tracker = new SettingsTracker(s);
+                s.Hotkeys[HotkeyAction.Next] = null;
+                Check(tracker.TakeChanges(s) == SettingsArea.Hotkeys, "hotkey removed");
+                s.SongLyricCalibrations["a"] = new LyricCalibration(200, 1);
+                Check(tracker.TakeChanges(s) == SettingsArea.Lyrics, "calibration added");
+                s.SongLyricCalibrations["a"] = new LyricCalibration(200, 1);
+                Check(tracker.TakeChanges(s) == SettingsArea.None, "equal calibration");
+                s.OffsetX = 5; // applied while dragging, reported by the next update
+                s.Scale = 1.2;
+                Check(tracker.TakeChanges(s) == (SettingsArea.Placement | SettingsArea.Size), "combined");
+            })),
+            ("an unknown motion value falls back to Windows", () => Sync(() => {
+                var (_, path) = NewFile("""{"Motion":7,"NotifiedUpdateVersion":null}""");
+                var s = new SettingsStore(path, true).Load();
+                Check(s.Motion == MotionPreference.System && s.NotifiedUpdateVersion == "", "not normalized");
+            })),
         };
 
         int failed = 0;
@@ -342,6 +378,29 @@ internal static class Program
         Console.WriteLine($"{tests.Length - failed}/{tests.Length} passed");
         try { Directory.Delete(Root, recursive: true); } catch { }
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>Default settings with one property set to something else.</summary>
+    private static AppSettings Changed(System.Reflection.PropertyInfo property)
+    {
+        var settings = new AppSettings();
+        object? value = property.GetValue(settings);
+        value = property.Name switch
+        {
+            nameof(AppSettings.PlayerVolumes) => new System.Collections.Concurrent.ConcurrentDictionary<string, double> { ["x"] = 0.5 },
+            nameof(AppSettings.SongLyricCalibrations) => new Dictionary<string, LyricCalibration> { ["x"] = new(200, 1) },
+            nameof(AppSettings.Hotkeys) => new Dictionary<HotkeyAction, HotkeyBinding?>(),
+            _ => value switch
+            {
+                bool b => !b,
+                int i => i + 1,
+                double d => d / 2 + 0.1,
+                Enum e => Enum.GetValues(e.GetType()).Cast<object>().First(o => !o.Equals(e)),
+                _ => "changed",
+            },
+        };
+        property.SetValue(settings, value);
+        return settings;
     }
 
     private static (string Directory, string Path) NewFile(string? content)

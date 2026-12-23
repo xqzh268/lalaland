@@ -1,6 +1,7 @@
 using System.Numerics;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
@@ -15,7 +16,7 @@ namespace LaLaLand.Controls;
 /// sweep runs on the compositor with no per-frame work.
 /// </para>
 /// </summary>
-public sealed class SweepText : Canvas
+public sealed partial class SweepText : Canvas
 {
     private sealed class TokenVisual
     {
@@ -41,6 +42,17 @@ public sealed class SweepText : Canvas
     {
         IsHitTestVisible = false;
         Children.Add(_ellipsis);
+    }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+
+    /// <summary>One text for screen readers instead of two overlapping copies of every word.</summary>
+    private sealed partial class Peer(SweepText owner) : FrameworkElementAutomationPeer(owner)
+    {
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Text;
+        protected override string GetClassNameCore() => nameof(SweepText);
+        protected override string GetNameCore() => ((SweepText)Owner).Text;
+        protected override IList<AutomationPeer> GetChildrenCore() => [];
     }
 
     internal IReadOnlyList<Token> Tokens => _tokens;

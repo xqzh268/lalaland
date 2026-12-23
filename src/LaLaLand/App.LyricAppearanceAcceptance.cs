@@ -84,7 +84,7 @@ public partial class App
             int generalChanges = 0, paintChanges = 0;
             Settings.Changed += CountGeneralChange;
             Settings.LyricPaintChanged += CountPaintChange;
-            void CountGeneralChange() => generalChanges++;
+            void CountGeneralChange(SettingsArea _) => generalChanges++;
             void CountPaintChange() => paintChanges++;
             var preview = Field<TextBlock>(window, "LyricFontPreview");
             var previewRuns = preview.Inlines.OfType<Run>().ToArray();

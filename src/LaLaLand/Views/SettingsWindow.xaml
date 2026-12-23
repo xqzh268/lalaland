@@ -64,7 +64,7 @@
                 <NavigationViewItem Content="播放与音量" Tag="3"><NavigationViewItem.Icon><SymbolIcon Symbol="Play" /></NavigationViewItem.Icon></NavigationViewItem>
                 <NavigationViewItem Content="歌词" Tag="4"><NavigationViewItem.Icon><SymbolIcon Symbol="Font" /></NavigationViewItem.Icon></NavigationViewItem>
                 <NavigationViewItem Content="快捷键" Tag="5"><NavigationViewItem.Icon><SymbolIcon Symbol="Keyboard" /></NavigationViewItem.Icon></NavigationViewItem>
-                <NavigationViewItem Content="关于" Tag="6"><NavigationViewItem.Icon><SymbolIcon Symbol="Help" /></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItem x:Name="AboutNavItem" Content="关于" Tag="6"><NavigationViewItem.Icon><SymbolIcon Symbol="Help" /></NavigationViewItem.Icon></NavigationViewItem>
             </NavigationView.MenuItems>
             <Grid>
                 <ScrollViewer x:Name="Page0" Padding="36,0,36,36">
@@ -349,6 +349,24 @@
                             <TextBlock Style="{StaticResource RowDescStyle}" Text="收起状态右侧的频谱条，由播放器的真实音频驱动（仅「封面 + 单行歌词」样式显示）" />
                         </StackPanel>
                         <ToggleSwitch x:Name="VisualizerToggle" Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Toggled="OnToggleChanged" />
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="动画效果" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="减少动画会关闭伸缩、滑动、唱片旋转、律动条跳动与水滴波纹，只保留短暂的淡入淡出；逐字扫光可单独关闭" />
+                        </StackPanel>
+                        <ComboBox x:Name="MotionBox" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnMotionPreferenceChanged">
+                            <ComboBoxItem Content="跟随 Windows 设置" />
+                            <ComboBoxItem Content="完整动画" />
+                            <ComboBoxItem Content="减少动画" />
+                        </ComboBox>
                     </Grid>
                 </Border>
 

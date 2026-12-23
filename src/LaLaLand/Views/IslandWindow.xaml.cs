@@ -64,6 +64,8 @@ public sealed partial class IslandWindow : Window
     private double _dragStartOffX, _dragStartOffY;
 
     internal Func<IReadOnlyList<TrayIcon.MenuItem>>? ContextMenuProvider { get; set; }
+    /// <summary>Delivers a message that cannot be shown on the island because it is hidden.</summary>
+    internal Action<string>? NoticeFallback { get; set; }
     public event Action<int, string?>? OpenSettingsRequested;
 
     public IslandWindow(SettingsService settings, MediaService media, LyricsService lyrics, AppleMusicAutomation appleMusic, VolumeService volume)
@@ -123,7 +125,7 @@ public sealed partial class IslandWindow : Window
         _settings.Changed += ApplySettings;
         _settings.LyricPaintChanged += ApplyLyricForeground;
 
-        ApplySettings();
+        ApplySettings(SettingsArea.All);
 
 #if DEBUG
         // Test hook: open straight into the full lyrics view (lets UI checks run without mouse input).
@@ -239,7 +241,7 @@ public sealed partial class IslandWindow : Window
         _pendingVolume = null;
         _analyzer.Dispose();
         foreach (var timer in new[] { _watchTimer, _settleTimer, _hoverTimer, _collapseTimer, _regionTimer,
-                     _hideTimer, _leaveTimer, _gamePeekTimer, _frameTimer, _lyricTimer, _clockTimer, _morphTimer, _hudTimer, _offsetToastTimer })
+                     _hideTimer, _leaveTimer, _gamePeekTimer, _frameTimer, _lyricTimer, _clockTimer, _morphTimer, _hudTimer, _offsetToastTimer, _noticeTimer })
             timer.Stop();
         LyricFlow.SetLive(false);
         StopRipples();
@@ -253,7 +255,7 @@ public sealed partial class IslandWindow : Window
 
     // ---------------------------------------------------------------- settings
 
-    private void ApplySettings()
+    private void ApplySettings(SettingsArea areas)
     {
         if (_allowClose)
             return;
@@ -268,14 +270,33 @@ public sealed partial class IslandWindow : Window
             _ => (0.5f, 0f),
         };
 
-        ApplyLayout();
-        ApplyClickThrough();
-        ApplyMaterial();
-        ApplyCollapsedStyle();
-        ApplyLyricSettings();
-        UpdatePlacement();
-        UpdateVisibility();
-        CheckZOrder();
+        const SettingsArea geometry = SettingsArea.Placement | SettingsArea.Size | SettingsArea.Collapsed;
+        bool Any(SettingsArea wanted) => (areas & wanted) != 0;
+
+        if (Any(geometry))
+            ApplyLayout();
+        if (Any(SettingsArea.ClickThrough))
+            ApplyClickThrough();
+        if (Any(SettingsArea.Material))
+            ApplyMaterial();
+        else if (Any(SettingsArea.Size))
+            UpdateTransportCapabilities(); // a narrow card has no room for shuffle / repeat
+        if (Any(SettingsArea.Collapsed | SettingsArea.Size))
+            ApplyCollapsedStyle();
+        if (Any(SettingsArea.Lyrics))
+            ApplyLyricSettings();
+        else if (Any(SettingsArea.LyricPaint | SettingsArea.Material))
+            ApplyLyricForeground();
+        if (Any(SettingsArea.Motion))
+            OnMotionChanged();
+        if (Any(geometry))
+            UpdatePlacement();
+        else if (Any(SettingsArea.Lyrics))
+            UpdateRegion(_state); // a translation line makes the pill taller
+        if (Any(SettingsArea.Visibility))
+            UpdateVisibility();
+        if (Any(SettingsArea.Visibility | SettingsArea.Placement))
+            CheckZOrder();
     }
 
     private void ApplyClickThrough()
@@ -582,8 +603,8 @@ public sealed partial class IslandWindow : Window
             AssertTopmost();
             Anim.Fade(Host, 1, 260);
             Anim.Scale(Host, Vector3.One, 520, easing: _expandEasing, from: new Vector3(0.6f, 0.6f, 1));
-            _backdrop.Set("Pop", 0.6f);
-            _backdrop.Animate("Pop", 1f, TimeSpan.FromMilliseconds(520), ExpandCp1, ExpandCp2);
+            _backdrop.Set("Pop", Anim.Reduced ? 1f : 0.6f);
+            if (!Anim.Reduced) _backdrop.Animate("Pop", 1f, TimeSpan.FromMilliseconds(520), ExpandCp1, ExpandCp2);
             _backdrop.AnimateOpacity(1f, TimeSpan.FromMilliseconds(260));
         }
         else if (_exclusiveOnOurDisplay)
@@ -597,8 +618,11 @@ public sealed partial class IslandWindow : Window
         {
             GoTo(IslandState.Collapsed);
             Anim.Fade(Host, 0, 200);
-            Anim.Scale(Host, new Vector3(0.7f, 0.7f, 1), 240, easing: Anim.EaseInOut(_compositor));
-            _backdrop.Animate("Pop", 0.7f, TimeSpan.FromMilliseconds(240), new Vector2(0.45f, 0f), new Vector2(0.2f, 1f));
+            if (!Anim.Reduced)
+            {
+                Anim.Scale(Host, new Vector3(0.7f, 0.7f, 1), 240, easing: Anim.EaseInOut(_compositor));
+                _backdrop.Animate("Pop", 0.7f, TimeSpan.FromMilliseconds(240), new Vector2(0.45f, 0f), new Vector2(0.2f, 1f));
+            }
             _backdrop.AnimateOpacity(0f, TimeSpan.FromMilliseconds(200));
             _hideTimer.Start();
         }

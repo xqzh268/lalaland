@@ -92,6 +92,14 @@ internal static partial class Native
     public const uint WM_DISPLAYCHANGE = 0x007E;
     public const uint WM_SETTINGCHANGE = 0x001A;
 
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfo(uint action, uint param, [MarshalAs(UnmanagedType.Bool)] out bool value, uint flags);
+
+    /// <summary>Windows' "Animation effects" switch; on when it cannot be read.</summary>
+    public static bool AreSystemAnimationsEnabled() =>
+        !SystemParametersInfo(0x1042 /* SPI_GETCLIENTAREAANIMATION */, 0, out bool enabled, 0) || enabled;
+
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -226,6 +234,7 @@ internal static partial class Native
     public const uint WM_APP = 0x8000;
     public const uint NIN_SELECT = 0x0400;
     public const uint NIN_KEYSELECT = 0x0401;
+    public const uint NIN_BALLOONUSERCLICK = 0x0405;
 
     // Hotkeys
     public const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_WIN = 0x8, MOD_NOREPEAT = 0x4000;
@@ -241,7 +250,7 @@ internal static partial class Native
     // Shell_NotifyIcon
     public const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIM_SETVERSION = 4;
     public const uint NIF_MESSAGE = 0x1, NIF_ICON = 0x2, NIF_TIP = 0x4, NIF_INFO = 0x10, NIF_SHOWTIP = 0x80;
-    public const uint NIIF_INFO = 0x1;
+    public const uint NIIF_INFO = 0x1, NIIF_RESPECT_QUIET_TIME = 0x80;
     public const uint NOTIFYICON_VERSION_4 = 4;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

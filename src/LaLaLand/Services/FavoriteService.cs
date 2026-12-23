@@ -52,6 +52,11 @@ public sealed class FavoriteService(AppleMusicAutomation appleMusic)
 
     public static bool Supports(string? appId) => Key(appId) is not null;
 
+    public const string UnsupportedMessage = "当前播放器不支持收藏";
+
+    public static string FailedMessage(string? appId) =>
+        $"收藏失败，请打开 {MediaService.FriendlyAppName(appId ?? "")} 窗口后重试";
+
     public async Task<bool?> GetStateAsync(string? appId)
     {
         var key = Key(appId);

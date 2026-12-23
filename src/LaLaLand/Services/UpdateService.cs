@@ -30,13 +30,16 @@ public sealed class UpdateService
     public bool UpdateReady { get; private set; }
     public string Status { get; private set; } = "";
     public event Action? Changed;
+    /// <summary>A background check (not one the user asked for) found this version. Raised on a pool thread.</summary>
+    public event Action<string>? FoundInBackground;
 
     /// <summary>Checks shortly after start and then twice a day, as long as <paramref name="enabled"/> says so.</summary>
     public void StartBackgroundChecks(Func<bool> enabled)
     {
         _timer = new Timer(async _ =>
         {
-            if (enabled() && IsInstalled) await CheckAsync();
+            if (enabled() && IsInstalled && await CheckAsync() && AvailableVersion is { } version)
+                FoundInBackground?.Invoke(version);
         }, null, TimeSpan.FromSeconds(30), CheckInterval);
     }
 

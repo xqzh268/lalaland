@@ -15,6 +15,7 @@ internal sealed class TrayIcon : IDisposable
     private readonly MessageWindow _window;
     private readonly IntPtr _icon;
     private bool _added;
+    private Action? _balloonClick;
 
     public string Tooltip { get; private set; } = "LaLaLand";
 
@@ -54,14 +55,16 @@ internal sealed class TrayIcon : IDisposable
         Native.Shell_NotifyIcon(Native.NIM_MODIFY, ref data);
     }
 
-    public void ShowBalloon(string title, string message)
+    /// <summary>Shows a Windows notification; Windows holds it back during games and focus sessions.</summary>
+    public void ShowBalloon(string title, string message, Action? onClick = null)
     {
+        _balloonClick = onClick;
         if (!_added)
             return;
         var data = CreateData(Native.NIF_INFO | Native.NIF_SHOWTIP);
         data.szInfoTitle = title.Length > 63 ? title[..60] + "..." : title;
         data.szInfo = message.Length > 255 ? message[..252] + "..." : message;
-        data.dwInfoFlags = Native.NIIF_INFO;
+        data.dwInfoFlags = Native.NIIF_INFO | Native.NIIF_RESPECT_QUIET_TIME;
         Native.Shell_NotifyIcon(Native.NIM_MODIFY, ref data);
     }
 
@@ -98,6 +101,9 @@ internal sealed class TrayIcon : IDisposable
             case Native.NIN_SELECT:
             case Native.NIN_KEYSELECT:
                 LeftClick?.Invoke();
+                break;
+            case Native.NIN_BALLOONUSERCLICK:
+                _balloonClick?.Invoke();
                 break;
             case Native.WM_CONTEXTMENU:
             case Native.WM_RBUTTONUP:
