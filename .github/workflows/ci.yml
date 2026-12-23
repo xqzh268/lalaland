@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_NOLOGO: true
+
+jobs:
+  test:
+    name: Offline tests
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Lyrics
+        run: dotnet run --project tests/LaLaLand.Lyrics.Tests/LaLaLand.Lyrics.Tests.csproj -c Release
+      - name: Settings and volume
+        if: ${{ !cancelled() }}
+        run: dotnet run --project tests/LaLaLand.Settings.Tests/LaLaLand.Settings.Tests.csproj -c Release
+
+  # The UI acceptance scripts need an interactive desktop and stay a local check (docs/testing.md).
+  build:
+    name: Build ${{ matrix.platform }} ${{ matrix.configuration }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: x64, configuration: Release }
+          - { platform: x64, configuration: Debug }
+          - { platform: ARM64, configuration: Release }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        # Compiler warnings fail the build; a newly published package advisory does not.
+        run: >
+          dotnet build src/LaLaLand/LaLaLand.csproj -c ${{ matrix.configuration }} -p:Platform=${{ matrix.platform }}
+          -warnaserror "-p:WarningsNotAsErrors=NU1900%3BNU1901%3BNU1902%3BNU1903%3BNU1904"
