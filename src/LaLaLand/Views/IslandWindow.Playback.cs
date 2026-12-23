@@ -144,6 +144,7 @@ public sealed partial class IslandWindow
             UpdateQuickBarVisibility();
         }
         UpdateVinyl();
+        RefreshModules();
 
         // Re-arm the frame clock at the rate this state needs (20 Hz collapsed, 30 Hz expanded).
         _frameTimer?.Stop();
@@ -247,6 +248,15 @@ public sealed partial class IslandWindow
             };
         }
 
+        if (material == IslandMaterial.Transparent)
+            _edgeShape.StrokeBrush = _sheenShape.FillBrush = null;
+        // Nothing separates the lyrics from whatever is behind them, so they bring their own contrast.
+        var shadow = material == IslandMaterial.Transparent
+            ? new SolidColorBrush(lightContent ? Color.FromArgb(0xC8, 255, 255, 255) : Color.FromArgb(0xD0, 0, 0, 0)) : null;
+        TickerA.SetShadow(shadow);
+        TickerB.SetShadow(shadow);
+        LyricFlow.SetShadow(shadow);
+
         ApplyThemeChrome(lightContent);
 
         Microsoft.UI.Composition.CompositionLinearGradientBrush Gradient(
@@ -286,6 +296,7 @@ public sealed partial class IslandWindow
         ProgressBar.SetTheme(light);
         VolumeBar.SetTheme(light);
         LyricFlow.SetLightTheme(light);
+        ApplyModuleTheme(light);
 
         LyricQuickBar.Background = new SolidColorBrush(light ? Color.FromArgb(0xD8, 244, 244, 248) : Color.FromArgb(0xB8, 22, 22, 26));
         LyricQuickBar.BorderBrush = new SolidColorBrush(light ? Color.FromArgb(0x24, 0, 0, 0) : Color.FromArgb(0x26, 255, 255, 255));
@@ -332,7 +343,11 @@ public sealed partial class IslandWindow
 
     private void ApplyCollapsedStyle()
     {
-        var style = _settings.Current.CollapsedStyle;
+        var style = Style;
+        // The ring sits at the very end, whatever else is there moves aside.
+        double ringRoom = RingVisible ? RingRoom : 0;
+        MiniVisualizer.Margin = new Thickness(0, 0, ringRoom, 0);
+        MiniControls.Margin = new Thickness(0, 0, ringRoom - 6, 0);
         MiniCoverBorder.Visibility = style == CollapsedStyle.LyricOnly ? Visibility.Collapsed : Visibility.Visible;
         MiniVisualizer.Visibility = style == CollapsedStyle.CoverAndLyric && _settings.Current.ShowVisualizer && !LightweightMode ? Visibility.Visible : Visibility.Collapsed;
         MiniControls.Visibility = style == CollapsedStyle.CoverAndControls ? Visibility.Visible : Visibility.Collapsed;
@@ -442,6 +457,7 @@ public sealed partial class IslandWindow
             SourceText.Text = "";
             FavoriteButton.Visibility = Visibility.Collapsed;
             LoadLyrics(null);
+            RefreshModules();
             UpdateVisibility();
             UpdateAudioActivity();
             UpdateTicker(animate: true, force: true);
@@ -463,6 +479,7 @@ public sealed partial class IslandWindow
             _ = RefreshFavoriteAsync(track);
 
         LoadLyrics(track);
+        RefreshModules(); // music may take the pill or give it back
         UpdateVisibility();
         UpdateAudioActivity(); // the player (and its audio process) may have changed
         UpdateTicker(animate: true, force: true);
@@ -503,6 +520,7 @@ public sealed partial class IslandWindow
             _clockTimer.Start();
         else
             _clockTimer.Stop();
+        RefreshModules();
         UpdateVisualizer();
     }
 
@@ -780,7 +798,7 @@ public sealed partial class IslandWindow
     private void ShowVolumeHud()
     {
         // The HUD spans the current pill (minus the cover, unless lyric-only).
-        double chrome = _settings.Current.CollapsedStyle == CollapsedStyle.LyricOnly ? 36 : 6 + 26 + 10 + 12;
+        double chrome = Style == CollapsedStyle.LyricOnly ? 36 : 6 + 26 + 10 + 12;
         VolumeHud.Width = Math.Max(90, _collapsedW - chrome);
         if (!_hudVisible)
         {
@@ -788,6 +806,7 @@ public sealed partial class IslandWindow
             Anim.Fade(TickerHost, 0, 120);
             Anim.Fade(MiniVisualizer, 0, 120);
             Anim.Fade(MiniControls, 0, 120);
+            Anim.Fade(MiniRing, 0, 120);
             Anim.Fade(VolumeHud, 1, 200, delayMs: 60);
         }
         _hudTimer.Stop();
@@ -803,6 +822,7 @@ public sealed partial class IslandWindow
         Anim.Fade(TickerHost, 1, 240, delayMs: 100);
         Anim.Fade(MiniVisualizer, 1, 240, delayMs: 100);
         Anim.Fade(MiniControls, 1, 240, delayMs: 100);
+        Anim.Fade(MiniRing, 1, 240, delayMs: 100);
     }
 
     private void OnWheel(object sender, PointerRoutedEventArgs e)
@@ -1034,12 +1054,14 @@ public sealed partial class IslandWindow
     {
         if (_notice is { } notice)
             return notice;
+        if (_pillModule is { } module)
+            return module.PillText;
         if (_media.IsWorkerFaulted)
             return "媒体监听已断开（右键托盘重连）";
         var track = _media.Track;
         if (track is null)
             return "未在播放";
-        if (_settings.Current.CollapsedStyle == CollapsedStyle.CoverAndControls)
+        if (Style == CollapsedStyle.CoverAndControls)
             return track.Title;
         if (_lyrics.IsSynced && _lyricIndex >= 0)
         {
@@ -1051,7 +1073,7 @@ public sealed partial class IslandWindow
     private string? TickerSecondaryFor()
     {
         var s = _settings.Current;
-        if (_notice is not null || !s.CollapsedShowTranslation || _media.IsWorkerFaulted || _media.Track is null || Style == CollapsedStyle.CoverAndControls)
+        if (_notice is not null || _pillModule is not null || !s.CollapsedShowTranslation || _media.IsWorkerFaulted || _media.Track is null || Style == CollapsedStyle.CoverAndControls)
             return null;
         if (!_lyrics.IsSynced || _lyricIndex < 0 || _lyricIndex >= _lyrics.Lines.Count)
             return null;
@@ -1153,7 +1175,7 @@ public sealed partial class IslandWindow
         incomingSub.Text = subText ?? "";
         incomingSub.MaxWidth = Math.Max(40, fit.Width);
         incomingSub.Visibility = string.IsNullOrEmpty(subText) ? Visibility.Collapsed : Visibility.Visible;
-        _tickerLyricIndex = _lyrics.IsSynced && _lyricIndex >= 0 && Style != CollapsedStyle.CoverAndControls &&
+        _tickerLyricIndex = _pillModule is null && _lyrics.IsSynced && _lyricIndex >= 0 && Style != CollapsedStyle.CoverAndControls &&
                             text == LineDisplayText(_lyricIndex) ? _lyricIndex : -1;
         _currentTicker = incoming;
         AutomationProperties.SetAccessibilityView(incoming, AccessibilityView.Content);
@@ -1208,6 +1230,7 @@ public sealed partial class IslandWindow
         }
         HideVolumeHud(); // it would cover the message
         _notice = text;
+        if (_page is { } page) _cards[page].SetNotice(text);
         SourceText.Text = SourceLabel();
         SourceText.Opacity = 0.95;
         UpdateTicker(animate: true, force: true);
@@ -1220,6 +1243,7 @@ public sealed partial class IslandWindow
     private void ClearNotice()
     {
         _notice = null;
+        if (_page is { } page) _cards[page].SetNotice(null);
         SourceText.Text = SourceLabel();
         SourceText.Opacity = 0.4;
         UpdateTicker(animate: true, force: true);

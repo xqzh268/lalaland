@@ -59,6 +59,7 @@ public sealed partial class SettingsWindow : Window
         Load();
         NameControls(Nav.Content as UIElement, null);
         InitUpdates();
+        InitQuota();
         InitLyricAppearance();
         InitLyricsManagement();
 
@@ -139,6 +140,8 @@ public sealed partial class SettingsWindow : Window
         VolumeStepSlider.Value = Math.Round(s.VolumeStep * 100);
         StartupToggle.IsOn = StartupService.IsEnabled;
         AutoUpdateToggle.IsOn = s.AutoCheckUpdates;
+        LoadTools(s);
+            LoadQuota(s);
 
         SourceBox.SelectedIndex = (int)s.Source;
 
@@ -255,6 +258,8 @@ public sealed partial class SettingsWindow : Window
             LyricFontSizeSlider.Value = Math.Clamp(s.LyricFontSize, 12, 28);
             LyricsHeightSlider.Value = Math.Clamp(s.LyricsPanelHeight, 160, 420);
             AutoUpdateToggle.IsOn = s.AutoCheckUpdates;
+            LoadTools(s);
+            LoadQuota(s);
 
             UpdateSliderLabels();
             UpdateDependentStates();
@@ -292,9 +297,11 @@ public sealed partial class SettingsWindow : Window
         SetCardState(CollapsedShowTranslationCard, CollapsedShowTranslationToggle, hasCollapsedLyrics && s.LyricsEnabled);
         SetCardState(CollapsedWidthCard, CollapsedWidthSlider, hasCollapsedLyrics);
         SetCardState(VisualizerCard, VisualizerToggle, s.CollapsedStyle == CollapsedStyle.CoverAndLyric);
-        SetCardState(DimCard, DimSlider, s.Material != IslandMaterial.Solid);
+        SetCardState(DimCard, DimSlider, s.Material is not (IslandMaterial.Solid or IslandMaterial.Transparent));
         SetCardState(TranslationCard, TranslationToggle, s.LyricsEnabled);
         SetCardState(RomajiCard, RomajiToggle, s.LyricsEnabled);
+        foreach (Control control in new Control[] { FocusBox, ShortBreakBox, LongBreakBox, RoundsBox, AutoContinueToggle, TimerSoundToggle })
+            control.IsEnabled = s.TimerEnabled;
         SetCardState(GlobalOffsetCard, LyricOffsetSlider, s.LyricsEnabled);
         ResetGlobalOffsetButton.IsEnabled = s.LyricsEnabled && (int)Math.Round(LyricOffsetSlider.Value) != 0;
 
@@ -438,9 +445,35 @@ public sealed partial class SettingsWindow : Window
     {
         if (args.SelectedItemContainer?.Tag is not string tag)
             return;
-        UIElement[] pages = [Page0, Page1, Page2, Page3, Page4, Page5, Page6];
+        UIElement[] pages = [Page0, Page1, Page2, Page3, Page4, Page5, Page6, Page7, Page8];
         for (int n = 0; n < pages.Length; n++)
             pages[n].Visibility = tag == n.ToString() ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void LoadTools(AppSettings s)
+    {
+        TimerToggle.IsOn = s.TimerEnabled;
+        AutoContinueToggle.IsOn = s.PomodoroAutoContinue;
+        TimerSoundToggle.IsOn = s.TimerSound;
+        IdleClockToggle.IsOn = s.ShowIdleClock;
+        FocusBox.Value = s.PomodoroFocusMinutes;
+        ShortBreakBox.Value = s.PomodoroShortBreakMinutes;
+        LongBreakBox.Value = s.PomodoroLongBreakMinutes;
+        RoundsBox.Value = s.PomodoroRounds;
+    }
+
+    private void OnPomodoroChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        if (_loading || !double.IsFinite(args.NewValue))
+            return;
+        int value = (int)Math.Round(args.NewValue);
+        MutateSettings(s =>
+        {
+            if (sender == FocusBox) s.PomodoroFocusMinutes = value;
+            else if (sender == ShortBreakBox) s.PomodoroShortBreakMinutes = value;
+            else if (sender == LongBreakBox) s.PomodoroLongBreakMinutes = value;
+            else if (sender == RoundsBox) s.PomodoroRounds = value;
+        });
     }
 
     private void OnMotionPreferenceChanged(object sender, SelectionChangedEventArgs e)
@@ -528,6 +561,12 @@ public sealed partial class SettingsWindow : Window
             else if (toggle == ClickLyricsToggle) s.ClickToShowLyrics = ClickLyricsToggle.IsOn;
             else if (toggle == HideIdleToggle) s.HideWhenIdle = HideIdleToggle.IsOn;
             else if (toggle == AutoUpdateToggle) s.AutoCheckUpdates = AutoUpdateToggle.IsOn;
+            else if (toggle == TimerToggle) s.TimerEnabled = TimerToggle.IsOn;
+            else if (toggle == AutoContinueToggle) s.PomodoroAutoContinue = AutoContinueToggle.IsOn;
+            else if (toggle == TimerSoundToggle) s.TimerSound = TimerSoundToggle.IsOn;
+            else if (toggle == IdleClockToggle) s.ShowIdleClock = IdleClockToggle.IsOn;
+            else if (toggle == QuotaToggle) s.QuotaEnabled = QuotaToggle.IsOn;
+            else if (toggle == QuotaAlertToggle) s.QuotaAlerts = QuotaAlertToggle.IsOn;
             else if (toggle == HidePanelToggle) s.IsIslandVisible = !HidePanelToggle.IsOn;
             else if (toggle == ClickThroughToggle) s.ClickThroughLocked = ClickThroughToggle.IsOn;
             else if (toggle == TopmostToggle) s.TopmostGuard = TopmostToggle.IsOn;

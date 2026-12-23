@@ -1,5 +1,6 @@
 using LaLaLand.Interop;
 using LaLaLand.Models;
+using LaLaLand.Modules;
 using LaLaLand.Services;
 using LaLaLand.Views;
 using Microsoft.UI.Dispatching;
@@ -31,6 +32,12 @@ public partial class App : Application
     public static UpdateService Updates { get; private set; } = null!;
     public static VolumeService Volume { get; private set; } = null!;
     public static HotkeyService Hotkeys { get; private set; } = null!;
+    public static TimerService Timer { get; private set; } = null!;
+    /// <summary>Small tools the island can host, in order of priority.</summary>
+    public static IReadOnlyList<IIslandModule> Modules { get; private set; } = [];
+    private TimerModule _timerModule = null!;
+    public static QuotaService Quota { get; private set; } = null!;
+    private QuotaModule _quotaModule = null!;
     public static MemoryTrimmer? Trimmer { get; private set; }
 
     public App()
@@ -115,6 +122,14 @@ public partial class App : Application
         // Only persisted: a volume change must not make every listener rebuild (Settings.Update would).
         Volume.MemoryChanged += () => _dispatcher.TryEnqueue(Settings.SaveSoon);
 
+        Timer = new TimerService(_dispatcher, Settings);
+        Timer.Completed += OnTimerCompleted;
+        _timerModule = new TimerModule(Timer, Settings);
+        Quota = new QuotaService(_dispatcher, Settings);
+        Quota.Alert += OnQuotaAlert;
+        _quotaModule = new QuotaModule(Quota, Settings);
+        Modules = [_timerModule, _quotaModule, new ClockModule(Settings)];
+
         _messageWindow = new MessageWindow();
         _messageWindow.MessageReceived += OnSystemMessage;
         Hotkeys = new HotkeyService(_messageWindow, Settings);
@@ -125,6 +140,8 @@ public partial class App : Application
 
         _tray = new TrayIcon(_messageWindow) { MenuProvider = BuildTrayMenu };
         _tray.LeftClick += TogglePanelVisibility;
+        Timer.Restore();
+        Quota.Start();
         Media.TrackChanged += UpdateTrayTooltip;
         Media.WorkerFaultChanged += UpdateTrayTooltip;
 #if !DEBUG
@@ -163,6 +180,8 @@ public partial class App : Application
         {
             if (Environment.GetEnvironmentVariable("LALALAND_LYRIC_STABILITY_TEST") is { Length: > 0 } stabilityMode)
                 await RunLyricStabilityAcceptanceAsync(stabilityMode);
+            else if (Environment.GetEnvironmentVariable("LALALAND_TOOLS_TEST") == "1")
+                await RunToolsAcceptanceAsync();
             else if (Environment.GetEnvironmentVariable("LALALAND_EXPERIENCE_TEST") == "1")
                 await RunExperienceAcceptanceAsync();
             else if (Environment.GetEnvironmentVariable("LALALAND_LYRIC_APPEARANCE_TEST") == "1")
@@ -275,6 +294,10 @@ public partial class App : Application
             case HotkeyAction.ToggleClickThrough:
                 Settings.Update(s => s.ClickThroughLocked = !s.ClickThroughLocked);
                 break;
+            case HotkeyAction.ToggleTimer:
+                if (Timer.Engine.IsActive) Timer.Toggle();
+                else Timer.StartPomodoro(); // does nothing while the timer is switched off
+                break;
             case HotkeyAction.LyricOffsetAdvance:
                 _island?.NudgeCurrentSongOffset(200);
                 break;
@@ -282,6 +305,45 @@ public partial class App : Application
                 _island?.NudgeCurrentSongOffset(-200);
                 break;
         }
+    }
+
+    private void OnTimerCompleted(TimerCompletion done)
+    {
+        string text = TimerService.Describe(done, Timer.Plan);
+        if (Settings.Current.TimerSound)
+            Native.PlaySound("Notification.Reminder", IntPtr.Zero, Native.SND_ALIAS | Native.SND_ASYNC);
+        if (_island is { } island)
+            island.Alert(_timerModule, text);
+        else
+            ShowTrayNotice(text);
+    }
+
+    private void OnQuotaAlert(string text)
+    {
+        if (_island is { } island)
+            island.Alert(_quotaModule, text, open: false);
+        else
+            ShowTrayNotice(text);
+    }
+
+    /// <summary>Timer entry for the tray and island menus; empty while the timer is switched off.</summary>
+    private static IReadOnlyList<TrayIcon.MenuItem> BuildTimerMenu()
+    {
+        if (!Settings.Current.TimerEnabled)
+            return [];
+        var e = Timer.Engine;
+        List<TrayIcon.MenuItem> items = [];
+        if (e.IsActive)
+        {
+            items.Add(new(e.IsRunning ? "暂停" : e.IsWaiting ? "开始" : "继续", Timer.Toggle));
+            if (e.IsPomodoro) items.Add(new("跳过当前阶段", Timer.Skip));
+            items.Add(new("停止", Timer.Stop));
+            items.Add(TrayIcon.MenuItem.Separator);
+        }
+        items.Add(new("开始番茄钟", Timer.StartPomodoro));
+        items.AddRange(new[] { 5, 10, 25, 45 }.Select(m => new TrayIcon.MenuItem($"倒计时 {m} 分钟", () => Timer.StartCountdown(m))));
+        string title = e.IsActive ? $"计时器（{TimerEngine.Name(e.State.Phase)} {TimerEngine.Format(e.Remaining)}）" : "计时器";
+        return [new(title, Children: items)];
     }
 
     public static void ArmIslandDrag() => ((App)Current)._island?.ArmDragPositioning();
@@ -378,6 +440,7 @@ public partial class App : Application
             TrayIcon.MenuItem.Separator,
             new("隐藏面板（仅保留快捷键）", TogglePanelVisibility, Checked: !s.IsIslandVisible),
             new("锁定鼠标穿透（防误触）", () => Settings.Update(x => x.ClickThroughLocked = !x.ClickThroughLocked), Checked: s.ClickThroughLocked, Enabled: s.IsIslandVisible),
+            .. BuildTimerMenu(),
             new("展开歌词", () => _island?.ToggleLyricsPinned(), Checked: _island?.IsLyricsPinned == true, Enabled: s.IsIslandVisible && s.LyricsEnabled),
             new("位置", Children:
             [
@@ -401,6 +464,7 @@ public partial class App : Application
                 Radio("液态玻璃", IslandMaterial.LiquidGlass, s.Material, (x, v) => x.Material = v),
                 Radio("纯色", IslandMaterial.Solid, s.Material, (x, v) => x.Material = v),
                 Radio("封面流光", IslandMaterial.AlbumGlow, s.Material, (x, v) => x.Material = v),
+                Radio("全透明", IslandMaterial.Transparent, s.Material, (x, v) => x.Material = v),
             ]),
             new("外观主题", Children:
             [
@@ -453,6 +517,7 @@ public partial class App : Application
             new("锁定鼠标穿透（防误触）", () => Settings.Update(x => x.ClickThroughLocked = !x.ClickThroughLocked), Checked: s.ClickThroughLocked),
             new("拖动调整位置", () => _island?.ArmDragPositioning()),
             TrayIcon.MenuItem.Separator,
+            .. BuildTimerMenu(),
             new("本曲歌词", Enabled: songTrack is not null, Children:
             [
                 new("提前 200 ms", () => _island?.NudgeCurrentSongOffset(200), Enabled: songTrack is not null),
@@ -477,6 +542,7 @@ public partial class App : Application
                 Radio("液态玻璃", IslandMaterial.LiquidGlass, s.Material, (x, v) => x.Material = v),
                 Radio("纯色", IslandMaterial.Solid, s.Material, (x, v) => x.Material = v),
                 Radio("封面流光", IslandMaterial.AlbumGlow, s.Material, (x, v) => x.Material = v),
+                Radio("全透明", IslandMaterial.Transparent, s.Material, (x, v) => x.Material = v),
                 TrayIcon.MenuItem.Separator,
                 Radio("深色外观", IslandTheme.Dark, s.Theme, (x, v) => x.Theme = v),
                 Radio("浅色外观", IslandTheme.Light, s.Theme, (x, v) => x.Theme = v),
@@ -498,7 +564,7 @@ public partial class App : Application
 
     public void OpenSettings() => OpenSettings(about: false);
 
-    public void OpenSettings(bool about) => OpenSettingsPage(about ? 6 : 0, about ? "about" : null);
+    public void OpenSettings(bool about) => OpenSettingsPage(about ? 8 : 0, about ? "about" : null);
 
     public void OpenSettingsPage(int pageIndex, string? action = null)
     {
@@ -532,6 +598,8 @@ public partial class App : Application
         _activateWait?.Unregister(null);
         _settingsWindow?.Close();
         Hotkeys.Dispose();
+        Timer.Dispose();
+        Quota.Dispose();
         Settings.Changed -= ApplyPanelVisibility;
         Settings.Changed -= SyncLyricsOptions;
         Settings.Changed -= OnMotionSettingChanged;

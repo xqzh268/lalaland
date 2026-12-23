@@ -68,6 +68,7 @@ public static class HotkeyFormatter
         HotkeyAction.ToggleClickThrough => "锁定 / 解锁鼠标穿透",
         HotkeyAction.LyricOffsetAdvance => "歌词提前 200 ms",
         HotkeyAction.LyricOffsetDelay => "歌词延后 200 ms",
+        HotkeyAction.ToggleTimer => "开始 / 暂停计时（空闲时开始番茄钟）",
         _ => action.ToString(),
     };
 }

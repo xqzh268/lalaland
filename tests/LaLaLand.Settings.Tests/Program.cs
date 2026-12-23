@@ -367,7 +367,75 @@ internal static class Program
                 var s = new SettingsStore(path, true).Load();
                 Check(s.Motion == MotionPreference.System && s.NotifiedUpdateVersion == "", "not normalized");
             })),
+
+            // ---------------------------------------------------------------- timer
+            ("a countdown survives pausing, extending and sleep", () => Sync(() => {
+                var (timer, clock) = NewTimer();
+                timer.StartCountdown(TimeSpan.FromMinutes(10));
+                clock.Advance(4);
+                Check(timer.Remaining == TimeSpan.FromMinutes(6) && Near(timer.Fraction, 0.6), "running");
+                timer.Pause();
+                clock.Advance(60);
+                Check(timer.Remaining == TimeSpan.FromMinutes(6) && timer.CheckElapsed(new()) is null, "paused");
+                timer.Add(TimeSpan.FromMinutes(5));
+                timer.Resume();
+                timer.Add(TimeSpan.FromMinutes(1));
+                Check(timer.Remaining == TimeSpan.FromMinutes(12), "extended");
+                clock.Advance(500); // asleep
+                var done = timer.CheckElapsed(new());
+                Check(done is { Finished: TimerPhase.Countdown, Next: TimerPhase.Idle } && done.EndedAt < clock.Now && !timer.IsActive, "finished");
+                Check(timer.CheckElapsed(new()) is null, "reported twice");
+            })),
+            ("a pomodoro cycle ends with a long break", () => Sync(() => {
+                var (timer, clock) = NewTimer();
+                var plan = new PomodoroPlan(Rounds: 2);
+                timer.StartPomodoro(plan);
+                var seen = new List<TimerPhase>();
+                for (int i = 0; i < 4; i++)
+                {
+                    clock.Advance(timer.State.Total.TotalMinutes);
+                    var done = timer.CheckElapsed(plan)!;
+                    seen.Add(done.Next);
+                    Check(!done.NextIsRunning && timer.IsWaiting, "did not wait");
+                    timer.Resume();
+                }
+                Check(seen.SequenceEqual([TimerPhase.ShortBreak, TimerPhase.Focus, TimerPhase.LongBreak, TimerPhase.Focus]), string.Join(",", seen));
+                Check(timer.State.CompletedFocus == 0, "cycle not reset");
+            })),
+            ("auto-continue starts one full phase after a long sleep", () => Sync(() => {
+                var (timer, clock) = NewTimer();
+                var plan = new PomodoroPlan(AutoContinue: true);
+                timer.StartPomodoro(plan);
+                clock.Advance(600);
+                Check(timer.CheckElapsed(plan) is { Next: TimerPhase.ShortBreak, NextIsRunning: true }, "next");
+                Check(timer.Remaining == TimeSpan.FromMinutes(5) && timer.CheckElapsed(plan) is null, "missed phases piled up");
+                timer.Skip(plan);
+                Check(timer.State is { Phase: TimerPhase.Focus, CompletedFocus: 1 }, "skip break");
+                timer.Skip(plan);
+                Check(timer.State is { Phase: TimerPhase.ShortBreak, CompletedFocus: 1 }, "a skipped focus counted");
+            })),
+            ("a saved timer is restored, nonsense is not", () => Sync(() => {
+                var (timer, clock) = NewTimer();
+                timer.StartCountdown(TimeSpan.FromMinutes(10));
+                var saved = JsonSerializer.Deserialize<TimerState>(JsonSerializer.Serialize(timer.State));
+                clock.Advance(3);
+                var restored = new TimerEngine(() => clock.Now);
+                restored.Restore(saved);
+                Check(restored.IsRunning && restored.Remaining == TimeSpan.FromMinutes(7), "restore");
+                foreach (var bad in new[] { null, saved! with { Total = TimeSpan.Zero }, saved with { Phase = (TimerPhase)9 },
+                    saved with { EndsAt = clock.Now.AddDays(2) }, saved with { EndsAt = null, Remaining = TimeSpan.FromHours(5) } })
+                {
+                    var fresh = new TimerEngine(() => clock.Now);
+                    fresh.Restore(bad);
+                    Check(!fresh.IsActive, "accepted " + bad);
+                }
+            })),
+            ("timer text", () => Sync(() => {
+                Check(TimerEngine.Format(TimeSpan.FromMinutes(25)) == "25:00" && TimerEngine.Format(TimeSpan.FromSeconds(59.2)) == "01:00", "round up");
+                Check(TimerEngine.Format(TimeSpan.FromSeconds(3725)) == "1:02:05" && TimerEngine.Format(TimeSpan.FromSeconds(-3)) == "00:00", "hours, negative");
+            })),
         };
+        tests = [.. tests, .. QuotaTests.All];
 
         int failed = 0;
         foreach (var (name, run) in tests)
@@ -401,6 +469,18 @@ internal static class Program
         };
         property.SetValue(settings, value);
         return settings;
+    }
+
+    private sealed class Clock
+    {
+        public DateTimeOffset Now { get; private set; } = new(2026, 1, 1, 8, 0, 0, TimeSpan.Zero);
+        public void Advance(double minutes) => Now += TimeSpan.FromMinutes(minutes);
+    }
+
+    private static (TimerEngine Timer, Clock Clock) NewTimer()
+    {
+        var clock = new Clock();
+        return (new TimerEngine(() => clock.Now), clock);
     }
 
     private static (string Directory, string Path) NewFile(string? content)

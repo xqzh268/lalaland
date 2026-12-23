@@ -115,6 +115,13 @@ public sealed class SettingsStore(string path, bool persist, Action<string, Exce
         settings.PlayerVolumes = volumes;
         settings.SolidColor ??= new AppSettings().SolidColor;
         settings.LyricFontFamily ??= "";
+        settings.PomodoroFocusMinutes = Math.Clamp(settings.PomodoroFocusMinutes, 1, 180);
+        settings.PomodoroShortBreakMinutes = Math.Clamp(settings.PomodoroShortBreakMinutes, 1, 60);
+        settings.PomodoroLongBreakMinutes = Math.Clamp(settings.PomodoroLongBreakMinutes, 1, 120);
+        settings.PomodoroRounds = Math.Clamp(settings.PomodoroRounds, 1, 12);
+        settings.QuotaRefreshMinutes = Math.Clamp(settings.QuotaRefreshMinutes, 1, 240);
+        settings.QuotaAlertPercent = Math.Clamp(settings.QuotaAlertPercent, 6, 90);
+        settings.QuotaRingAccount ??= "";
         settings.NotifiedUpdateVersion ??= "";
         if (!Enum.IsDefined(settings.Motion))
             settings.Motion = MotionPreference.System;

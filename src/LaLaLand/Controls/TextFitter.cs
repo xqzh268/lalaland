@@ -60,6 +60,9 @@ internal sealed class TextFitter
             }
         }
 
+        // Lyrics need one entry per line; a running timer adds one per second.
+        if (_cache.Count >= 1000)
+            _cache.Clear();
         _cache[key] = (fit, tokens);
         return (fit, tokens);
     }

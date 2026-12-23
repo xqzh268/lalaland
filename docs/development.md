@@ -36,6 +36,7 @@ src/LaLaLand/
   Views/                            岛窗口、设置窗口及功能分部
   Controls/                         歌词渲染、排版、过渡、进度控件
   Services/                         媒体、歌词、音频、封面、设置等服务
+  Modules/                          计时器、时钟等小工具及模块接口
   Models/                           设置、曲目信息、校准与字体脚本
   Interop/                          原生窗口、背景合成、消息循环
   Assets/                           应用图标

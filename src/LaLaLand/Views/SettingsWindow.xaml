@@ -64,7 +64,9 @@
                 <NavigationViewItem Content="播放与音量" Tag="3"><NavigationViewItem.Icon><SymbolIcon Symbol="Play" /></NavigationViewItem.Icon></NavigationViewItem>
                 <NavigationViewItem Content="歌词" Tag="4"><NavigationViewItem.Icon><SymbolIcon Symbol="Font" /></NavigationViewItem.Icon></NavigationViewItem>
                 <NavigationViewItem Content="快捷键" Tag="5"><NavigationViewItem.Icon><SymbolIcon Symbol="Keyboard" /></NavigationViewItem.Icon></NavigationViewItem>
-                <NavigationViewItem x:Name="AboutNavItem" Content="关于" Tag="6"><NavigationViewItem.Icon><SymbolIcon Symbol="Help" /></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItem Content="小工具" Tag="6"><NavigationViewItem.Icon><SymbolIcon Symbol="Clock" /></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItem Content="额度" Tag="7"><NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;" /></NavigationViewItem.Icon></NavigationViewItem>
+                <NavigationViewItem x:Name="AboutNavItem" Content="关于" Tag="8"><NavigationViewItem.Icon><SymbolIcon Symbol="Help" /></NavigationViewItem.Icon></NavigationViewItem>
             </NavigationView.MenuItems>
             <Grid>
                 <ScrollViewer x:Name="Page0" Padding="36,0,36,36">
@@ -263,7 +265,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource RowTitleStyle}" Text="材质" />
-                            <TextBlock Style="{StaticResource RowDescStyle}" Text="亚克力 / 毛玻璃 / 液态玻璃会实时模糊灵动岛背后的桌面与窗口；封面流光取专辑封面色彩作为背景" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="亚克力 / 毛玻璃 / 液态玻璃会实时模糊灵动岛背后的桌面与窗口；封面流光取专辑封面色彩作为背景；全透明只保留文字与图标" />
                         </StackPanel>
                         <ComboBox x:Name="MaterialBox" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnMaterialChanged">
                             <ComboBoxItem Content="亚克力" />
@@ -271,6 +273,7 @@
                             <ComboBoxItem Content="液态玻璃" />
                             <ComboBoxItem Content="纯色" />
                             <ComboBoxItem Content="封面流光" />
+                            <ComboBoxItem Content="全透明" />
                         </ComboBox>
                     </Grid>
                 </Border>
@@ -925,10 +928,172 @@
                 <TextBlock Margin="2,0,0,6" Style="{StaticResource RowDescStyle}" Text="点击按钮后按下新的组合键；Esc 取消，Backspace 清除。游戏中同样有效。" />
                 <StackPanel x:Name="HotkeyList" Spacing="4" />
 
-                <!-- ============ 关于 ============ -->
+                <!-- ============ 小工具 ============ -->
                     </StackPanel>
                 </ScrollViewer>
                 <ScrollViewer x:Name="Page6" Padding="36,0,36,36" Visibility="Collapsed">
+                    <StackPanel MaxWidth="820" Spacing="4">
+                <TextBlock Margin="0,8,0,10" Style="{StaticResource TitleTextBlockStyle}" Text="小工具" />
+                <TextBlock Margin="2,0,0,6" Style="{StaticResource RowDescStyle}" Text="播放音乐时始终优先显示歌词；计时中会在歌词旁显示小圆环，暂停或没有音乐时改为显示剩余时间。" />
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="计时器与番茄钟" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="在展开的灵动岛右上角切换到计时页，也可从托盘菜单开始；隐藏面板时用 Windows 通知提醒" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="TimerToggle" Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Toggled="OnToggleChanged" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="番茄钟时长" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="每完成设定的专注轮数后进入长休息；从下一阶段开始生效" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <NumberBox x:Name="FocusBox" Width="110" Header="专注（分钟）" Minimum="1" Maximum="180" SmallChange="1" SpinButtonPlacementMode="Compact" ValueChanged="OnPomodoroChanged" />
+                                <NumberBox x:Name="ShortBreakBox" Width="110" Header="休息（分钟）" Minimum="1" Maximum="60" SmallChange="1" SpinButtonPlacementMode="Compact" ValueChanged="OnPomodoroChanged" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <NumberBox x:Name="LongBreakBox" Width="110" Header="长休息（分钟）" Minimum="1" Maximum="120" SmallChange="1" SpinButtonPlacementMode="Compact" ValueChanged="OnPomodoroChanged" />
+                                <NumberBox x:Name="RoundsBox" Width="110" Header="专注轮数" Minimum="1" Maximum="12" SmallChange="1" SpinButtonPlacementMode="Compact" ValueChanged="OnPomodoroChanged" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="自动进入下一阶段" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="关闭时，专注或休息结束后等待你手动开始" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="AutoContinueToggle" Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Toggled="OnToggleChanged" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="结束时播放提示音" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="使用 Windows 的提醒声音" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="TimerSoundToggle" Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Toggled="OnToggleChanged" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="空闲时显示时钟" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="没有播放音乐时显示时间与日期，不再自动隐藏灵动岛" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="IdleClockToggle" Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Toggled="OnToggleChanged" />
+                    </Grid>
+                </Border>
+
+                <!-- ============ 额度 ============ -->
+                    </StackPanel>
+                </ScrollViewer>
+                <ScrollViewer x:Name="Page7" Padding="36,0,36,36" Visibility="Collapsed">
+                    <StackPanel MaxWidth="820" Spacing="4">
+                <TextBlock Margin="0,8,0,10" Style="{StaticResource TitleTextBlockStyle}" Text="额度" />
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="查询 AI 额度与余额" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="在展开的灵动岛右上角切换到额度页；隐藏面板时停止查询" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="QuotaToggle" Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Toggled="OnToggleChanged" />
+                    </Grid>
+                </Border>
+                <StackPanel Margin="0,8,0,4" Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="AddQuotaButton" Click="OnAddQuotaClick" Content="添加服务…" />
+                    <Button x:Name="ImportQuotaButton" Click="OnImportQuotaClick" Content="从 CC Switch 导入…" />
+                    <Button x:Name="RefreshQuotaButton" Click="OnRefreshQuotaClick" Content="全部刷新" />
+                    <TextBlock x:Name="QuotaStatusText" VerticalAlignment="Center" Style="{StaticResource RowDescStyle}" />
+                </StackPanel>
+                <TextBlock x:Name="QuotaEmptyText" Margin="2,4,0,8" Style="{StaticResource RowDescStyle}" Text="还没有添加服务。密钥用 Windows 加密保存在本机，查询时只发送给对应的服务，不会写入日志或配置备份。" />
+                <StackPanel x:Name="QuotaList" Spacing="4" />
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="歌词旁的额度圆环" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="播放音乐时在收起的灵动岛末尾显示所选服务最紧张的一项；只有余额的服务没有圆环，计时中优先显示计时" />
+                        </StackPanel>
+                        <ComboBox x:Name="QuotaRingBox" Grid.Column="1" VerticalAlignment="Center" SelectionChanged="OnQuotaRingChanged" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="额度不足时提醒" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="额度低于设定比例、低于 5% 以及恢复时各提示一次" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="QuotaAlertToggle" Grid.Column="1" MinWidth="0" VerticalAlignment="Center" Toggled="OnToggleChanged" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="提醒阈值（剩余 %）" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="仅适用于有总额的额度，账户余额不提醒" />
+                        </StackPanel>
+                        <NumberBox x:Name="QuotaAlertBox" Grid.Column="1" Width="120" VerticalAlignment="Center" Minimum="6" Maximum="90" SmallChange="5" SpinButtonPlacementMode="Compact" ValueChanged="OnQuotaNumberChanged" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource RowTitleStyle}" Text="刷新间隔（分钟）" />
+                            <TextBlock Style="{StaticResource RowDescStyle}" Text="打开额度页时也会更新较旧的结果" />
+                        </StackPanel>
+                        <NumberBox x:Name="QuotaIntervalBox" Grid.Column="1" Width="120" VerticalAlignment="Center" Minimum="1" Maximum="240" SmallChange="5" SpinButtonPlacementMode="Compact" ValueChanged="OnQuotaNumberChanged" />
+                    </Grid>
+                </Border>
+
+                <!-- ============ 关于 ============ -->
+                    </StackPanel>
+                </ScrollViewer>
+                <ScrollViewer x:Name="Page8" Padding="36,0,36,36" Visibility="Collapsed">
                     <StackPanel MaxWidth="820" Spacing="4">
                 <TextBlock Margin="0,8,0,10" Style="{StaticResource TitleTextBlockStyle}" Text="关于" />
                 <InfoBar

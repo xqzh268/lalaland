@@ -70,6 +70,14 @@
 
 隐藏模式与窗口的收起状态不同：收起仍显示胶囊并可显示音乐信息，隐藏会拆除持续工作。新功能应明确它属于窗口生命周期还是应用生命周期，防止窗口关闭后订阅、后台任务或计时器残留。
 
+## 小工具模块
+
+岛上除音乐外的内容实现`Modules/IIslandModule`：提供收起文字、剩余比例、下次刷新时间和可选的展开页面`ModuleCard`，不接触窗口。`IslandWindow.Modules.cs`负责取舍：正在播放的音乐 → 进行中的模块 → 暂停的音乐 → 空闲模块（时钟）。模块在`App.Modules`登记，生命周期与应用相同，关闭时不占用计时器。音乐仍由`IslandWindow`的其他分部直接实现，不经过该接口。
+
+`TimerEngine`是不依赖界面的计时规则，由离线测试覆盖；`TimerService`只在阶段结束时唤醒（睡眠期间最长30秒复查一次），因此隐藏面板时也能提醒。
+
+额度功能分为三层：`QuotaProviders`描述各服务的接口与解析（纯函数，离线测试覆盖），`QuotaClient`负责HTTP与错误说明，`QuotaService`管理账户、定时刷新和提醒。`CodexQuota`启动本机`codex app-server`读取`account/rateLimits/read`后结束该进程；`AntigravityQuota`运行`agy usage --json`；`ClaudeStatusLine`管理 Claude Code 状态栏脚本，脚本只保存额度百分比与重置时间。新增服务只需在`QuotaKind`、`QuotaProviders.Kinds`与`Queries`登记并补解析测试。
+
 ## 设置与持久化
 
 `SettingsService`在UI线程发出变更事件，并附带变更范围（`SettingsArea`）：`SettingsTracker`把当前设置与上次快照逐项比较，监听者只刷新受影响的部分，没有实际变化则不通知。新增设置项必须在`SettingsTracker.Fields`登记，否则离线测试失败。600毫秒防抖后将JSON写入临时文件再替换目标。歌词颜色和透明度使用专门事件，避免无关的布局与播放重建。音量记忆只保存、不广播变更事件。媒体子进程使用`persist:false`，不回写用户偏好。
