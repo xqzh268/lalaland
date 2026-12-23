@@ -91,6 +91,10 @@ dotnet run --project tests/LaLaLand.Lyrics.Tests/LaLaLand.Lyrics.Tests.csproj -c
 
 在线来源可能受网络、限流、曲库或接口变化影响，失败应与离线回归结果分开报告。联网成功只证明当时取得了匹配数据，不能证明与实际声音同步。
 
+## 持续集成
+
+推送到`main`和提交PR时，[CI](../.github/workflows/ci.yml)在Windows上运行两套离线测试，并构建x64 Release、x64 Debug与ARM64 Release；编译警告视为失败。UI集成脚本需要交互式桌面，联网检查受外部来源影响，两者不在CI中运行，仍需在本机执行。ARM64只验证能够构建，不代表已在设备上运行。
+
 ## 当前验证与验收边界
 
 2026-10-13本次整理文档时，在本机Windows x64、.NET SDK 8.0.302上重新运行：
