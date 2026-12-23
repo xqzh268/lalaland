@@ -22,7 +22,7 @@
 2. 主进程的`MediaService.Worker`通过`MediaWorkerClient`启动监听子进程。
 3. 子进程中的`MediaService`读取系统媒体会话，输出歌曲、播放/暂停、倍速、时长、位置、封面/配色快照，以及播放能力（`CanSeek`、`CanShuffle`、`IsShuffle`、`CanRepeat`、`RepeatMode`）与活跃会话摘要列表（`Sessions`）。
 4. 主进程把快照调度到UI线程；`IslandWindow.Playback`更新歌曲、能力状态与时间轴，获取相应歌词，并在多会话场景下支持`select-session`切换监听目标。
-5. 控制命令携带请求ID（含`toggle-shuffle`、`cycle-repeat`与`select-session`）；子进程返回对应回复。隐藏时不存在常驻媒体监听，控制操作会临时启动子进程。
+5. 控制命令携带请求ID（含`toggle-shuffle`、`cycle-repeat`与`select-session`）；子进程返回对应回复。隐藏时不存在常驻媒体监听，控制操作共用一个按需启动、空闲约10秒退出的命令子进程（`CommandMediaWorker`），它不进入监听状态，失败的命令也不会自动重发。
 
 播放位置携带共享单调时钟采样点，补偿管道传输与UI调度延迟；倍速与单曲校准用于歌词时间和下一次调度。切歌时标题先到、时长后修正会重新查找歌词；普通位置更新不会重复查询。打开播放器入口优先枚举并恢复匹配Win32桌面窗口，再回退`AppsFolder`激活。
 

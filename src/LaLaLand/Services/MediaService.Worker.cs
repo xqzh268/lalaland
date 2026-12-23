@@ -4,6 +4,8 @@ public sealed partial class MediaService
 {
     private readonly bool _useWorker = !Program.IsMediaWorker;
     private MediaWorkerClient? _worker;
+    // On-demand command child while _worker is null. Thread-safe by itself and unrelated to WorkerProcessId.
+    private readonly CommandMediaWorker _commands;
     private bool _workerHasSession;
     private string? _workerSource;
     private long _workerStarted;
@@ -35,6 +37,7 @@ public sealed partial class MediaService
     private async Task StartWorkerAsync()
     {
         int version = _monitoringVersion;
+        _commands.Close(); // the monitor serves commands from here on
         _workerStarted = Stopwatch.GetTimestamp();
         var client = new MediaWorkerClient(
             state => _dispatcher.TryEnqueue(() => { if (_monitoring && version == _monitoringVersion) ApplyWorkerState(state); }),
@@ -104,9 +107,7 @@ public sealed partial class MediaService
         try
         {
             if (_worker is { } client) return await client.SendAsync(command, positionTicks, targetAppId);
-            using var temporary = new MediaWorkerClient(_ => { }, () => { }, () => _settings.Current.Source);
-            await temporary.StartAsync(monitor: false);
-            return await temporary.SendAsync(command, positionTicks, targetAppId);
+            return await _commands.SendAsync(command, positionTicks, targetAppId);
         }
         catch (Exception ex) { Log.Error("Media worker command failed", ex); return null; }
     }

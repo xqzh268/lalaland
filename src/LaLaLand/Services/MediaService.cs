@@ -78,6 +78,7 @@ public sealed partial class MediaService : IDisposable
         _settings = settings;
         _appleMusic = appleMusic;
         _selectedFor = settings.Current.Source;
+        _commands = new CommandMediaWorker(() => _settings.Current.Source);
         _settings.Changed += OnSettingsChanged;
         _metadataDebounce = dispatcher.CreateTimer();
         _metadataDebounce.Interval = TimeSpan.FromMilliseconds(120);
@@ -148,6 +149,7 @@ public sealed partial class MediaService : IDisposable
         _artworkRecheck.Stop();
         _worker?.Dispose();
         _worker = null;
+        _commands.Close();
         _workerHasSession = false;
         _workerSource = null;
         SetWorkerFaulted(false);
@@ -201,12 +203,13 @@ public sealed partial class MediaService : IDisposable
         if (!_monitoring || _manager is null)
             return;
 
-        IReadOnlyList<GlobalSystemMediaTransportControlsSession> sessions;
         GlobalSystemMediaTransportControlsSession? next;
+        bool listChanged;
         try
         {
-            sessions = _manager.GetSessions();
+            var sessions = _manager.GetSessions();
             next = PickSession(_manager, sessions);
+            listChanged = UpdateAvailableSessions(sessions, next);
         }
         catch (Exception ex)
         {
@@ -214,12 +217,14 @@ public sealed partial class MediaService : IDisposable
             return;
         }
 
-        UpdateAvailableSessions(sessions, next);
-
-        if (!force && next is not null && _session is not null && next.SourceAppUserModelId == _session.SourceAppUserModelId)
+        bool samePlayer = !force && next is not null && _session is not null && next.SourceAppUserModelId == _session.SourceAppUserModelId;
+        if (samePlayer || (next is null && _session is null))
+        {
+            // Playback events no longer re-enumerate, so publish a changed list now.
+            if (listChanged)
+                SessionChanged?.Invoke();
             return;
-        if (next is null && _session is null)
-            return;
+        }
 
         Detach();
         _session = next;
@@ -246,20 +251,48 @@ public sealed partial class MediaService : IDisposable
         _ = RefreshMetadataAsync();
     }
 
-    private void UpdateAvailableSessions(IReadOnlyList<GlobalSystemMediaTransportControlsSession> sessions, GlobalSystemMediaTransportControlsSession? active)
+    /// <returns>True if the list differs from the previous one.</returns>
+    private bool UpdateAvailableSessions(IReadOnlyList<GlobalSystemMediaTransportControlsSession> sessions, GlobalSystemMediaTransportControlsSession? active)
     {
         var list = new List<MediaSessionSummary>(sessions.Count);
         foreach (var s in sessions)
         {
             var id = s.SourceAppUserModelId;
             if (string.IsNullOrEmpty(id)) continue;
-            string label = FriendlyAppName(id);
-            if (active is not null && id == active.SourceAppUserModelId && Track is { Title.Length: > 0 } t)
-                label = $"{label} · {t.Title}";
-            list.Add(new MediaSessionSummary(id, label, IsSessionPlaying(s)));
+            list.Add(new MediaSessionSummary(id, SessionLabel(id, id == active?.SourceAppUserModelId), IsSessionPlaying(s)));
         }
+        bool changed = !list.SequenceEqual(AvailableSessions);
         AvailableSessions = list;
+        return changed;
     }
+
+    /// <summary>
+    /// Refreshes only the current player's summary from state already at hand. Re-enumerating on playback or
+    /// track events raced with other apps tearing down their sessions; other entries wait for SelectSession.
+    /// </summary>
+    /// <returns>True if the entry changed.</returns>
+    private bool UpdateCurrentSummary()
+    {
+        if (_useWorker || _session is null)
+            return false;
+        var id = _session.SourceAppUserModelId;
+        var list = AvailableSessions.ToList();
+        int index = list.FindIndex(s => s.SourceAppId == id);
+        if (index < 0)
+            return false;
+        var entry = new MediaSessionSummary(id, SessionLabel(id, active: true), IsPlaying);
+        if (entry == list[index])
+            return false;
+        list[index] = entry;
+        AvailableSessions = list;
+        return true;
+    }
+
+    /// <summary>The current player's label carries the title, once the track shown actually belongs to it.</summary>
+    private string SessionLabel(string id, bool active) =>
+        active && Track is { Title.Length: > 0 } t && t.SourceAppId == id
+            ? $"{FriendlyAppName(id)} · {t.Title}"
+            : FriendlyAppName(id);
 
     internal static string FriendlyAppName(string? app)
     {
@@ -320,7 +353,7 @@ public sealed partial class MediaService : IDisposable
             PlayerSource.SpotifyOnly => ContainsAny(id, "spotify"),
             PlayerSource.NeteaseOnly => ContainsAny(id, "netease", "cloudmusic", "163music", "music.163"),
             PlayerSource.QqMusicOnly => ContainsAny(id, "qqmusic", "qq.music", "tencentmusic", "tencent.qqmusic"),
-            PlayerSource.KugouOnly => ContainsAny(id, "kugou", "酷狗"),
+            PlayerSource.KugouOnly => ContainsAny(id, "kugou", "kgmusic", "酷狗"),
             _ => false,
         };
     }
@@ -400,10 +433,9 @@ public sealed partial class MediaService : IDisposable
         IsShuffle = isShuffle;
         CanRepeat = canRepeat;
         RepeatMode = repeatMode;
-        if (_manager is not null)
-            try { UpdateAvailableSessions(_manager.GetSessions(), _session); } catch { }
 
-        if (playing != IsPlaying || Math.Abs(rate - _playbackRate) > 0.001)
+        bool transition = playing != IsPlaying || Math.Abs(rate - _playbackRate) > 0.001;
+        if (transition)
         {
             // Re-base the interpolation clock so the position does not jump when toggling.
             _timelinePosition = Position;
@@ -411,11 +443,16 @@ public sealed partial class MediaService : IDisposable
             _bounded = false;
             IsPlaying = playing;
             _playbackRate = rate > 0 ? rate : 1.0;
+        }
+        // Before raising events: the worker's snapshot must carry the refreshed entry.
+        bool summaryChanged = UpdateCurrentSummary();
+        if (transition)
+        {
             PlaybackStateChanged?.Invoke();
             TimelineChanged?.Invoke();
             return true;
         }
-        if (capChanged)
+        if (capChanged || summaryChanged)
             PlaybackStateChanged?.Invoke();
         return false;
     }
@@ -602,6 +639,7 @@ public sealed partial class MediaService : IDisposable
             return;
         }
         Track = track;
+        UpdateCurrentSummary();
         TrackChanged?.Invoke();
     }
 
@@ -650,6 +688,7 @@ public sealed partial class MediaService : IDisposable
             _timelinePosition = Position;
             _timelineStamp = Stopwatch.GetTimestamp();
             IsPlaying = !IsPlaying;
+            UpdateCurrentSummary(); // the real event will then see no transition
             PlaybackStateChanged?.Invoke();
             TimelineChanged?.Invoke();
         }
@@ -771,5 +810,6 @@ public sealed partial class MediaService : IDisposable
         _disposed = true;
         _settings.Changed -= OnSettingsChanged;
         SuspendMonitoring();
+        _commands.Dispose();
     }
 }
