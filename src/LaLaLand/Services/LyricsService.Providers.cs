@@ -86,6 +86,7 @@ public sealed partial class LyricsService
 
     private async Task<Candidate?> NeteaseLyricsAsync(Candidate candidate, CancellationToken ct)
     {
+        Exception? primaryFailure = null;
         try
         {
             const string path = "/api/song/lyric/v1";
@@ -108,9 +109,13 @@ public sealed partial class LyricsService
             var lyrics = WithNeteaseLyrics(candidate, document.RootElement);
             if (!ToLyrics(lyrics).IsEmpty) return lyrics;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException) { Log.Error("Netease word lyrics unavailable, trying LRC", ex); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { primaryFailure = ex; Log.Error("Netease word lyrics unavailable, trying LRC", ex); }
         using var fallback = await GetJsonAsync($"https://music.163.com/api/song/lyric?id={Uri.EscapeDataString(candidate.Id)}&lv=1&tv=-1&rv=-1", ct);
-        return fallback is null ? null : WithNeteaseLyrics(candidate, fallback.RootElement);
+        var plain = fallback is null ? null : WithNeteaseLyrics(candidate, fallback.RootElement);
+        // An empty fallback doesn't prove there are no lyrics when the primary endpoint never answered.
+        if (primaryFailure is not null && (plain is null || ToLyrics(plain).IsEmpty))
+            throw new HttpRequestException("网易云歌词接口不可用", primaryFailure, (primaryFailure as HttpRequestException)?.StatusCode);
+        return plain;
     }
 
     private static Candidate WithNeteaseLyrics(Candidate candidate, JsonElement root)

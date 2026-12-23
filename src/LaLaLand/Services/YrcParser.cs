@@ -13,7 +13,8 @@ public static partial class YrcParser
     [GeneratedRegex(@"^\[(\d+),(\d+)\]")]
     private static partial Regex LineTagRegex();
 
-    [GeneratedRegex(@"\((\d+),(\d+),\d+\)([^(]*)")]
+    // A word runs to the next complete timing tag: parentheses are ordinary lyric text.
+    [GeneratedRegex(@"\((\d+),(\d+),\d+\)((?:(?!\(\d+,\d+,\d+\)).)*)")]
     private static partial Regex WordRegex();
 
     public static Lyrics Parse(string yrc, string? translationLrc, string source, string? romajiLrc = null)

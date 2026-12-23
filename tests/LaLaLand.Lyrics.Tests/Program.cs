@@ -289,6 +289,196 @@ internal static class Program
                 var restored = JsonSerializer.Deserialize<Dictionary<string, LyricCalibration>>(JsonSerializer.Serialize(values))!;
                 Check(restored[key].Title == Track.Title && restored[key].Artist == Track.Artist && restored[key].OffsetMs == -400, "calibration metadata was lost");
             })),
+            ("YRC keeps parentheses inside a word and its timing", () => Sync(() => {
+                var line = YrcParser.Parse("[1000,2000](1000,300,0)Hello (1300,300,0)(oh (1600,300,0)yeah) (1900,300,0)world", null, "fixture").Lines[0];
+                Check(line.Text == "Hello (oh yeah) world", "parenthesised lyric text was lost: " + line.Text);
+                Check(line.Words!.Select(w => w.Text).SequenceEqual(["Hello ", "(oh ", "yeah) ", "world"]), "word boundaries moved");
+                Check(line.Words!.Select(w => w.Start.TotalMilliseconds).SequenceEqual([1000d, 1300, 1600, 1900]), "word timings lost alignment");
+                var bare = YrcParser.Parse("[1000,900](1000,300,0)((1300,300,0)1,2)(1600,300,0))", null, "fixture").Lines[0];
+                Check(bare.Text == "(1,2))" && bare.Words!.Count == 3, "bare parentheses or numbers were treated as a tag: " + bare.Text);
+            })),
+            ("a timed result waits only a short grace for a stalled provider", async () => {
+                var handler = new FixtureHandler(Track) { HangOn = "kugou.com" };
+                Log.Messages.Clear();
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                var lyrics = await Service(handler).GetAsync(Track, default);
+                Check(lyrics.Source == "LRCLIB" && timer.Elapsed < TimeSpan.FromSeconds(4), $"stalled provider delayed lyrics by {timer.Elapsed.TotalSeconds:F1}s");
+                Check(handler.CancelledRequests == 1, "the stalled request was left running");
+                Check(!Log.Messages.Any(m => m.StartsWith("ERROR") || m.Contains("timed out")), "grace cancellation was logged as a failure");
+            }),
+            ("a provider finishing inside the grace period can still win", async () => {
+                var handler = new FixtureHandler(Track) { NeteaseSongs = [Song(1, Track.Title, Track.Artist, 180)], NeteaseTranslation = true, SlowOn = "music.163.com/api/search", SlowMs = 300, HangOn = "kugou.com" };
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                var lyrics = await Service(handler).GetAsync(Track, default);
+                Check(lyrics.Source == "网易云音乐" && timer.Elapsed < TimeSpan.FromSeconds(4), "the translated source inside the grace period was dropped or the stall was awaited");
+            }),
+            ("plain lyrics do not start the grace period", async () => {
+                var handler = new FixtureHandler(Track) { LrclibPlainOnly = true, QqMusicHit = true, SlowOn = "c.y.qq.com/soso", SlowMs = 1500 };
+                var lyrics = await Service(handler).GetAsync(Track, default);
+                Check(lyrics.Source == "QQ音乐" && lyrics.IsSynced, "an untimed result cut off a slower timed provider");
+            }),
+            ("caller cancellation during the grace period still throws", async () => {
+                using var cts = new CancellationTokenSource(300);
+                var handler = new FixtureHandler(Track) { HangOn = "kugou.com" };
+                bool cancelled = false;
+                try { await Service(handler).GetAsync(Track, cts.Token); } catch (OperationCanceledException) { cancelled = true; }
+                Check(cancelled, "caller cancellation was converted into a result");
+            }),
+            ("manual candidate search still waits for every provider", async () => {
+                var handler = new FixtureHandler(Track) { QqMusicHit = true, SlowOn = "c.y.qq.com/soso", SlowMs = 1500 };
+                var options = await Service(handler).SearchCandidatesAsync(Track, Track.Title, default);
+                Check(options.Any(o => o.Source == "QQ音乐"), "manual search dropped a slow provider");
+            }),
+            ("a result obtained during an outage is queried again after a day", async () => {
+                var clock = new TestClock();
+                var handler = new FixtureHandler(Track) { FailOn = "c.y.qq.com", QqMusicHit = true };
+                var service = Service(handler, clock);
+                await service.GetAsync(Track, default);
+                handler.FailOn = null;
+                handler.NeteaseSongs = [Song(1, Track.Title, Track.Artist, 180)];
+                handler.NeteaseTranslation = true;
+                int requests = handler.RequestCount;
+                clock.Now += TimeSpan.FromHours(23);
+                Check((await service.GetAsync(Track, default)).Source == "LRCLIB" && handler.RequestCount == requests, "a degraded result was not cached at all");
+                clock.Now += TimeSpan.FromHours(2);
+                Check((await service.GetAsync(Track, default)).Source == "网易云音乐", "a degraded result was cached forever");
+            }),
+            ("plain lyrics are upgraded after the cache expires", async () => {
+                var clock = new TestClock();
+                var handler = new FixtureHandler(Track) { LrclibPlainOnly = true };
+                var service = Service(handler, clock);
+                Check(!(await service.GetAsync(Track, default)).IsSynced, "fixture should start untimed");
+                handler.QqMusicHit = true;
+                clock.Now += TimeSpan.FromHours(25);
+                Check((await service.GetAsync(Track, default)).IsSynced, "untimed lyrics were cached forever");
+            }),
+            ("expired lyrics survive a failed or empty retry", async () => {
+                var clock = new TestClock();
+                var handler = new FixtureHandler(Track) { LrclibPlainOnly = true };
+                var service = Service(handler, clock);
+                await service.GetAsync(Track, default);
+                handler.Failing = true;
+                clock.Now += TimeSpan.FromHours(25);
+                int requests = handler.RequestCount;
+                Check(!(await service.GetAsync(Track, default)).IsEmpty && handler.RequestCount > requests, "a failed retry lost the cached lyrics");
+                requests = handler.RequestCount;
+                Check(!(await service.GetAsync(Track, default)).IsEmpty && handler.RequestCount == requests, "every replay retried a failing provider");
+                handler.Failing = false;
+                handler.LrclibHit = handler.LrclibPlainOnly = false;
+                clock.Now += TimeSpan.FromHours(2);
+                Check(!(await service.GetAsync(Track, default)).IsEmpty && handler.RequestCount > requests, "an empty retry lost the cached lyrics");
+            }),
+            ("a retry never replaces timed lyrics with plain text", async () => {
+                var clock = new TestClock();
+                var handler = new FixtureHandler(Track) { FailOn = "kugou.com" };
+                var service = Service(handler, clock);
+                await service.GetAsync(Track, default);
+                handler.LrclibPlainOnly = true;
+                clock.Now += TimeSpan.FromHours(25);
+                int requests = handler.RequestCount;
+                Check((await service.GetAsync(Track, default)).IsSynced && handler.RequestCount > requests, "a degraded retry downgraded timed lyrics");
+            }),
+            ("a grace-truncated timed result is kept longer than a degraded one", async () => {
+                var clock = new TestClock();
+                var handler = new FixtureHandler(Track) { HangOn = "kugou.com" };
+                var service = Service(handler, clock);
+                await service.GetAsync(Track, default);
+                handler.HangOn = null;
+                int requests = handler.RequestCount;
+                clock.Now += TimeSpan.FromDays(6);
+                await service.GetAsync(Track, default);
+                Check(handler.RequestCount == requests, "a truncated timed result expired too early");
+                clock.Now += TimeSpan.FromDays(2);
+                await service.GetAsync(Track, default);
+                Check(handler.RequestCount > requests, "a truncated result was cached forever");
+            }),
+            ("complete results and manual choices stay cached", async () => {
+                var clock = new TestClock();
+                var handler = new FixtureHandler(Track);
+                var service = Service(handler, clock);
+                await service.GetAsync(Track, default);
+                int requests = handler.RequestCount;
+                clock.Now += TimeSpan.FromDays(400);
+                await service.GetAsync(Track, default);
+                Check(handler.RequestCount == requests, "a complete result expired");
+                service.ApplyCandidate(Track, new LyricCandidateOption("QQ音乐", Track.Title, Track.Artist, Track.Duration, 1,
+                    false, false, false, false, "", "chosen plain fixture", null, null, null, "manual"));
+                clock.Now += TimeSpan.FromDays(400);
+                var chosen = await service.GetAsync(Track, default);
+                Check(chosen.Source == "QQ音乐" && handler.RequestCount == requests, "a manual choice expired");
+            }),
+            ("legacy cache files keep timed lyrics and retry plain ones", async () => {
+                foreach (bool plain in new[] { false, true })
+                {
+                    var clock = new TestClock();
+                    var handler = new FixtureHandler(Track) { LrclibPlainOnly = plain };
+                    var service = Service(handler, clock);
+                    await service.GetAsync(Track, default);
+                    var path = Directory.GetFiles(service.CacheDirectory, "*.json").Single();
+                    var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+                    json.Remove("FreshUntil");
+                    Check((int)json["Version"]! == 5, "cache version changed and invalidated every old file");
+                    File.WriteAllText(path, json.ToJsonString());
+                    int requests = handler.RequestCount;
+                    clock.Now += TimeSpan.FromDays(400);
+                    Check(!(await service.GetAsync(Track, default)).IsEmpty, "a legacy cache file was not readable");
+                    Check(plain == handler.RequestCount > requests, plain ? "legacy plain lyrics were trusted forever" : "legacy timed lyrics were queried again");
+                }
+            }),
+            ("a definitive miss is not requested again for ten minutes", async () => {
+                var clock = new TestClock();
+                var handler = new FixtureHandler(Track) { LrclibHit = false };
+                var service = Service(handler, clock);
+                await service.GetAsync(Track, default);
+                int requests = handler.RequestCount;
+                clock.Now += TimeSpan.FromMinutes(9);
+                Check((await service.GetAsync(Track, default)).IsEmpty && handler.RequestCount == requests, "a fresh miss was requested again");
+                Check(service.LastLookupMessage.StartsWith("未找到"), "a remembered miss lost its message");
+                clock.Now += TimeSpan.FromMinutes(2);
+                await service.GetAsync(Track, default);
+                Check(handler.RequestCount > requests, "a miss was remembered too long");
+            }),
+            ("refresh, cache clearing and option changes forget remembered misses", async () => {
+                var handler = new FixtureHandler(Track) { LrclibHit = false };
+                var service = Service(handler);
+                await service.GetAsync(Track, default);
+                async Task<bool> Requests() { int before = handler.RequestCount; await service.GetAsync(Track, default); return handler.RequestCount > before; }
+                service.Options = new LyricLookupOptions();
+                Check(!await Requests(), "unchanged options discarded the remembered miss");
+                service.Refresh(Track with { Duration = TimeSpan.Zero });
+                Check(await Requests(), "refresh did not bypass the remembered miss");
+                service.ClearCache();
+                Check(await Requests(), "cache clearing kept the remembered miss");
+                service.Options = new LyricLookupOptions(Kugou: false);
+                Check(await Requests(), "changed options kept the remembered miss");
+            }),
+            ("a miss involving a failed endpoint is never remembered", async () => {
+                foreach (var failing in new[] { "kugou.com", "/eapi/" })
+                {
+                    var handler = new FixtureHandler(Track) { LrclibHit = false, FailOn = failing, Lrc = "", NeteaseSongs = [Song(1, Track.Title, Track.Artist, 180)] };
+                    var service = Service(handler);
+                    await service.GetAsync(Track, default);
+                    int requests = handler.RequestCount;
+                    await service.GetAsync(Track, default);
+                    Check(handler.RequestCount > requests, "an outage was remembered as a miss: " + failing);
+                }
+            }),
+            ("remembered misses are bounded", async () => {
+                var handler = new FixtureHandler(Track) { LrclibHit = false };
+                var clock = new TestClock();
+                var service = Service(handler, clock);
+                service.Options = new LyricLookupOptions(Netease: false, QqMusic: false, Kugou: false);
+                for (int i = 0; i <= 200; i++)
+                {
+                    clock.Now += TimeSpan.FromMilliseconds(1);
+                    await service.GetAsync(Track with { Title = "Missing " + i }, default);
+                }
+                int requests = handler.RequestCount;
+                await service.GetAsync(Track with { Title = "Missing 200" }, default);
+                Check(handler.RequestCount == requests, "the newest miss was not remembered");
+                await service.GetAsync(Track with { Title = "Missing 0" }, default);
+                Check(handler.RequestCount > requests, "the miss cache grew without a limit");
+            }),
         };
         int failed = 0;
         foreach (var (name, run) in tests)
@@ -363,11 +553,17 @@ internal static class Program
     private static object Song(int id, string title, string artist, double seconds) =>
         new { id, name = title, artists = new[] { new { name = artist } }, album = new { name = Track.Album }, duration = seconds * 1000 };
 
-    private static LyricsService Service(FixtureHandler handler)
+    private sealed class TestClock : TimeProvider
+    {
+        public DateTimeOffset Now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private static LyricsService Service(FixtureHandler handler, TimeProvider? time = null)
     {
         var client = new HttpClient(handler);
         Clients.Add(client);
-        return new LyricsService(client, Path.Combine(TestDirectory, Guid.NewGuid().ToString("N")));
+        return new LyricsService(client, Path.Combine(TestDirectory, Guid.NewGuid().ToString("N")), time);
     }
 
     private sealed class FixtureHandler(TrackInfo track) : HttpMessageHandler
@@ -382,13 +578,24 @@ internal static class Program
         public HttpStatusCode FailureStatus = HttpStatusCode.ServiceUnavailable;
         public int DelayMs;
         public string Lrc = "[00:10.00]original recording fixture";
+        public bool LrclibPlainOnly;
+        public string? HangOn, FailOn, SlowOn;
+        public int SlowMs, RequestCount, CancelledRequests;
         private int _lyricCalls;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            Interlocked.Increment(ref RequestCount);
             if (DelayMs > 0) await Task.Delay(DelayMs, ct);
             if (Failing) throw new HttpRequestException("fixture transient failure");
             string url = request.RequestUri!.AbsoluteUri;
+            if (FailOn is not null && url.Contains(FailOn)) throw new HttpRequestException("fixture endpoint failure", null, HttpStatusCode.Forbidden);
+            if (SlowOn is not null && url.Contains(SlowOn)) await Task.Delay(SlowMs, ct);
+            if (HangOn is not null && url.Contains(HangOn))
+            {
+                try { await Task.Delay(Timeout.Infinite, ct); }
+                finally { Interlocked.Increment(ref CancelledRequests); }
+            }
             if (url.Contains("lrclib.net"))
             {
                 LrclibRequestCount++;
@@ -410,7 +617,7 @@ internal static class Program
             }
             else if (url.Contains("lrclib.net"))
             {
-                var candidate = new { id = 1, trackName = Track.Title, artistName = Track.Artist, albumName = Track.Album, duration = Track.Duration.TotalSeconds, syncedLyrics = LrclibExactPlain && !url.Contains("/search") ? "" : Lrc, plainLyrics = "fixture", instrumental = false };
+                var candidate = new { id = 1, trackName = Track.Title, artistName = Track.Artist, albumName = Track.Album, duration = Track.Duration.TotalSeconds, syncedLyrics = LrclibPlainOnly || (LrclibExactPlain && !url.Contains("/search")) ? "" : Lrc, plainLyrics = "fixture", instrumental = false };
                 body = url.Contains("/search") ? (LrclibHit ? new object[] { candidate } : Array.Empty<object>()) : LrclibHit ? candidate : new { };
             }
             else if (url.Contains("kugou.com/download"))
@@ -431,7 +638,8 @@ namespace LaLaLand.Services
 {
     public static class Log
     {
-        public static void Info(string message) { }
-        public static void Error(string message, Exception? ex = null) { }
+        public static readonly System.Collections.Concurrent.ConcurrentQueue<string> Messages = new();
+        public static void Info(string message) => Messages.Enqueue("INFO " + message);
+        public static void Error(string message, Exception? ex = null) => Messages.Enqueue("ERROR " + message);
     }
 }

@@ -39,20 +39,44 @@ public sealed partial class LyricsService
 {
     private readonly HttpClient _http;
     private readonly string _cacheDir;
+    private readonly TimeProvider _time;
     private const int CacheVersion = 5;
+    private const int MissCapacity = 200;
+    private static readonly TimeSpan GracePeriod = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan DegradedCacheLifetime = TimeSpan.FromDays(1);
+    private static readonly TimeSpan TruncatedCacheLifetime = TimeSpan.FromDays(7);
+    private static readonly TimeSpan StaleRetryDelay = TimeSpan.FromHours(1);
+    private static readonly TimeSpan MissLifetime = TimeSpan.FromMinutes(10);
+    private const string NotFoundMessage = "未找到匹配的歌词；可重新搜索或导入本地LRC/YRC歌词";
     private sealed record CacheEntry(string Source, string? Lrc, string? Translation, string? Yrc,
-        double Score, string Title, string Artist, double Duration, string Id, int Version = CacheVersion, string? Romaji = null);
+        double Score, string Title, string Artist, double Duration, string Id, int Version = CacheVersion, string? Romaji = null,
+        DateTimeOffset? FreshUntil = null); // null: written by an older release
     private sealed record Candidate(string Source, string? Lrc, string? Translation, string? Yrc,
         double Score, string Title, string Artist, TimeSpan Duration, string Id, string? Romaji = null);
     private sealed record LocalEntry(string? Lrc, string? Yrc, string FileName, string? Title = null, string? Artist = null);
 
-    public LyricLookupOptions Options { get; set; } = new();
+    // Definitive misses only, kept in memory. The generation stops an in-flight lookup from restoring a forgotten one.
+    private readonly Dictionary<string, DateTimeOffset> _misses = [];
+    private int _missGeneration;
+    private LyricLookupOptions _options = new();
+
+    public LyricLookupOptions Options
+    {
+        get => _options;
+        set
+        {
+            if (value == _options) return;
+            _options = value;
+            ForgetMisses();
+        }
+    }
     public event Action<TrackInfo?>? Changed;
     public string LastLookupMessage { get; private set; } = "";
     public string CacheDirectory => _cacheDir;
 
-    public LyricsService(HttpClient? http = null, string? cacheDirectory = null)
+    public LyricsService(HttpClient? http = null, string? cacheDirectory = null, TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System;
         _http = http ?? new HttpClient(new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.All,
@@ -73,47 +97,75 @@ public sealed partial class LyricsService
         LastLookupMessage = "";
         if (TryReadLocal(track) is { } local)
             return local;
-        var cachePath = Path.Combine(_cacheDir, CacheKey(track) + ".json");
+        var key = CacheKey(track);
+        var cachePath = Path.Combine(_cacheDir, key + ".json");
+        CacheEntry? stale = null;
+        Lyrics? staleLyrics = null;
         if (TryReadCache(cachePath) is { } cached)
         {
-            var parsed = ToLyrics(new Candidate(cached.Source, cached.Lrc, cached.Translation, cached.Yrc,
-                cached.Score, cached.Title, cached.Artist, TimeSpan.FromSeconds(cached.Duration), cached.Id, cached.Romaji));
-            if (!parsed.IsEmpty) return parsed;
+            var parsed = ToLyrics(FromCache(cached));
+            if (!parsed.IsEmpty)
+            {
+                // Older entries carry no expiry: trust them only when they have a timeline.
+                if (cached.FreshUntil is { } until ? _time.GetUtcNow() < until : parsed.IsSynced) return parsed;
+                (stale, staleLyrics) = (cached, parsed);
+            }
+        }
+        if (stale is null && IsRecentMiss(key))
+        {
+            LastLookupMessage = NotFoundMessage;
+            return Lyrics.Empty;
         }
 
+        int generation = _missGeneration;
         var options = Options;
-        var tasks = new List<Task<(Candidate? Candidate, bool Failed)>>();
+        using var grace = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        int graceStarted = 0;
+        var tasks = new List<Task<(Candidate? Candidate, bool Failed, bool Truncated)>>();
         if (options.Netease) tasks.Add(Lookup("网易云音乐", token => FromNeteaseAsync(track, token)));
         if (options.Lrclib) tasks.Add(Lookup("LRCLIB", token => FromLrclibAsync(track, token)));
         if (options.Kugou) tasks.Add(Lookup("酷狗音乐", token => FromKugouAsync(track, token)));
         if (options.QqMusic) tasks.Add(Lookup("QQ音乐", token => FromQqMusicAsync(track, token)));
         if (tasks.Count == 0)
         {
+            if (staleLyrics is not null) return staleLyrics;
             LastLookupMessage = "已停用全部在线歌词来源；可在设置中开启或导入本地歌词";
             return Lyrics.Empty;
         }
 
-        async Task<(Candidate? Candidate, bool Failed)> Lookup(string provider, Func<CancellationToken, Task<Candidate?>> fetch)
+        async Task<(Candidate? Candidate, bool Failed, bool Truncated)> Lookup(string provider, Func<CancellationToken, Task<Candidate?>> fetch)
         {
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(grace.Token);
             budget.CancelAfter(TimeSpan.FromSeconds(8));
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                try { return (await fetch(budget.Token), false); }
+                try
+                {
+                    var found = await fetch(budget.Token);
+                    // The first timed match gives the other providers one short, shared grace period.
+                    if (found is not null && ToLyrics(found).IsSynced && Interlocked.Exchange(ref graceStarted, 1) == 0)
+                        grace.CancelAfter(GracePeriod);
+                    return (found, false, grace.IsCancellationRequested);
+                }
+                catch (Exception) when (grace.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    Log.Info($"Lyrics {provider} skipped after another provider answered");
+                    return (null, false, true);
+                }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
                     Log.Info($"Lyrics {provider} timed out for {track.Title} · {track.Artist} ({track.Duration.TotalSeconds:F1}s)");
-                    return (null, true);
+                    return (null, true, false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     Log.Error($"Lyrics {provider} unavailable for {track.Title} · {track.Artist} ({track.Duration.TotalSeconds:F1}s)", ex);
-                    if (attempt > 0 || !IsTransient(ex)) return (null, true);
+                    if (attempt > 0 || !IsTransient(ex)) return (null, true, false);
                     try { await Task.Delay(350, budget.Token); }
-                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return (null, true); }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return (null, true, grace.IsCancellationRequested); }
                 }
             }
-            return (null, true);
+            return (null, true, false);
         }
 
         var results = await Task.WhenAll(tasks);
@@ -122,18 +174,30 @@ public sealed partial class LyricsService
             .Where(c => !ToLyrics(c).IsEmpty)
             // Identity confidence is worth more than the small timing-quality bonus.
             .OrderByDescending(c => c.Score + Quality(c, options.Preference)).FirstOrDefault();
+        bool failed = results.Any(r => r.Failed), truncated = results.Any(r => r.Truncated);
+        if (stale is not null && (best is null || !CanReplace(FromCache(stale), best, failed || truncated, options.Preference)))
+        {
+            // Keep what the user already has, without making every replay wait for the providers again.
+            if (File.Exists(cachePath))
+                WriteJson(cachePath, stale with { FreshUntil = _time.GetUtcNow() + StaleRetryDelay });
+            return staleLyrics!;
+        }
         if (best is null)
         {
-            // Never persist an outage or miss for days. A manual retry must always reach the providers.
-            LastLookupMessage = results.Any(r => r.Failed)
+            // Never persist an outage or miss. A definitive miss is only remembered briefly, in memory.
+            if (!failed) RememberMiss(key, generation);
+            LastLookupMessage = failed
                 ? "部分歌词来源暂时不可用，未找到可靠匹配；可重试或导入本地歌词"
-                : "未找到匹配的歌词；可重新搜索或导入本地LRC/YRC歌词";
+                : NotFoundMessage;
             return Lyrics.Empty;
         }
-        var entry = new CacheEntry(best.Source, best.Lrc, best.Translation, best.Yrc, best.Score,
-            best.Title, best.Artist, best.Duration.TotalSeconds, best.Id, CacheVersion, best.Romaji);
-        WriteJson(cachePath, entry);
         var lyrics = ToLyrics(best);
+        var freshUntil = failed || !lyrics.IsSynced ? _time.GetUtcNow() + DegradedCacheLifetime
+            : truncated ? _time.GetUtcNow() + TruncatedCacheLifetime
+            : DateTimeOffset.MaxValue;
+        var entry = new CacheEntry(best.Source, best.Lrc, best.Translation, best.Yrc, best.Score,
+            best.Title, best.Artist, best.Duration.TotalSeconds, best.Id, CacheVersion, best.Romaji, freshUntil);
+        WriteJson(cachePath, entry);
         Log.Info($"Lyrics matched: {best.Source}, score {best.Score:F2}, duration delta {(track.Duration - best.Duration).TotalSeconds:F1}s");
         return lyrics;
     }
@@ -183,9 +247,46 @@ public sealed partial class LyricsService
     {
         var cachePath = Path.Combine(_cacheDir, CacheKey(track) + ".json");
         var entry = new CacheEntry(option.Source, option.Lrc, option.Translation, option.Yrc, option.Score,
-            option.Title, option.Artist, option.Duration.TotalSeconds, option.ProviderId, CacheVersion, option.Romaji);
+            option.Title, option.Artist, option.Duration.TotalSeconds, option.ProviderId, CacheVersion, option.Romaji,
+            DateTimeOffset.MaxValue);
         WriteJson(cachePath, entry, throwOnFailure: true);
         Changed?.Invoke(track);
+    }
+
+    private static Candidate FromCache(CacheEntry entry) => new(entry.Source, entry.Lrc, entry.Translation, entry.Yrc,
+        entry.Score, entry.Title, entry.Artist, TimeSpan.FromSeconds(entry.Duration), entry.Id, entry.Romaji);
+
+    /// <summary>Never trade a timeline for plain text, nor accept a lower rank from an incomplete lookup.</summary>
+    private static bool CanReplace(Candidate old, Candidate found, bool incomplete, LyricPreference preference)
+    {
+        bool wasSynced = ToLyrics(old).IsSynced, isSynced = ToLyrics(found).IsSynced;
+        if (wasSynced != isSynced) return isSynced;
+        return !incomplete || found.Score + Quality(found, preference) >= old.Score + Quality(old, preference);
+    }
+
+    private bool IsRecentMiss(string key)
+    {
+        lock (_misses) return _misses.TryGetValue(key, out var until) && _time.GetUtcNow() < until;
+    }
+
+    private void RememberMiss(string key, int generation)
+    {
+        lock (_misses)
+        {
+            if (generation != _missGeneration) return;
+            if (_misses.Count >= MissCapacity && !_misses.ContainsKey(key))
+                _misses.Remove(_misses.MinBy(m => m.Value).Key);
+            _misses[key] = _time.GetUtcNow() + MissLifetime;
+        }
+    }
+
+    private void ForgetMisses()
+    {
+        lock (_misses)
+        {
+            _misses.Clear();
+            _missGeneration++;
+        }
     }
 
     private static bool IsTransient(Exception exception) => exception is JsonException ||
@@ -217,6 +318,8 @@ public sealed partial class LyricsService
 
     public void Refresh(TrackInfo track)
     {
+        // All of them: the caller's duration, and so its key, may differ from the one that was looked up.
+        ForgetMisses();
         var path = Path.Combine(_cacheDir, CacheKey(track) + ".json");
         if (File.Exists(path)) File.Delete(path);
         Changed?.Invoke(track);
@@ -224,6 +327,7 @@ public sealed partial class LyricsService
 
     public void ClearCache()
     {
+        ForgetMisses();
         try
         {
             if (Directory.Exists(_cacheDir))
