@@ -22,6 +22,14 @@ dotnet run --project tests/LaLaLand.Lyrics.Tests/LaLaLand.Lyrics.Tests.csproj -c
 
 直接链接生产解析、匹配、校准、字体脚本和布局代码，用HTTP桩验证多源行为。覆盖偏移、重复副歌、双语时间戳、错歌手/错版本拒绝、时长身份、多源回退、取消与临时失败重试、本地覆盖、校准逆变换、倍速延时、绕排顺序及字体分段。测试缓存使用独立临时目录。
 
+## 离线设置与音量测试
+
+```powershell
+dotnet run --project tests/LaLaLand.Settings.Tests/LaLaLand.Settings.Tests.csproj -c Release
+```
+
+同为控制台执行器，覆盖播放器键映射、音量记忆的恢复与采纳、音量增量合并，以及损坏或被占用配置文件的备份与逐项恢复；不访问真实音频会话和用户配置。
+
 ## Windows集成检查
 
 这些脚本构建Debug应用，通过`LALALAND_PANEL_ACCEPTANCE_DIR`设置独立设置和歌词目录、独立实例标识。退出后结果位于`output/`对应时间戳目录；Debug验证入口不会启动正式崩溃监护。已有Debug构建可追加`-SkipBuild`。

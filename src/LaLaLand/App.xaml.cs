@@ -109,7 +109,9 @@ public partial class App : Application
 #endif
         SyncLyricsOptions();
         Settings.Changed += SyncLyricsOptions;
-        Volume = new VolumeService();
+        Volume = new VolumeService(() => Settings.Current.PlayerVolumes);
+        // Only persisted: a volume change must not make every listener rebuild (Settings.Update would).
+        Volume.MemoryChanged += () => _dispatcher.TryEnqueue(Settings.SaveSoon);
 
         _messageWindow = new MessageWindow();
         _messageWindow.MessageReceived += OnSystemMessage;
@@ -286,13 +288,12 @@ public partial class App : Application
             await Favorites.ToggleAsync(source);
     }
 
-    private static async Task ChangeHiddenVolumeAsync(float delta)
-    {
-        var source = await Media.GetControlSourceAppIdAsync();
-        var state = await Volume.StepAsync(source, delta);
-        if (state is { Muted: false } volume && Math.Abs(volume.Level - Settings.Current.PlayerVolume) > 0.001)
-            Settings.Update(s => s.PlayerVolume = Math.Round(volume.Level, 3));
-    }
+    private static readonly StepCoalescer HiddenVolumeSteps = new();
+
+    // A held volume key repeats faster than a hidden player lookup: sum the steps and run one operation at a time.
+    private static Task ChangeHiddenVolumeAsync(float delta) => HiddenVolumeSteps.AddAsync(delta,
+        () => Media.GetControlSourceAppIdAsync(),
+        (source, sum) => Volume.StepAsync(source, sum));
 
     private static async Task ToggleHiddenMuteAsync() =>
         await Volume.ToggleMuteAsync(await Media.GetControlSourceAppIdAsync());

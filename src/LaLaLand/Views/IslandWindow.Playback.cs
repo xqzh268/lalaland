@@ -472,6 +472,7 @@ public sealed partial class IslandWindow
     {
         if (_allowClose) return;
         SourceText.Text = SourceLabel();
+        _ = RefreshVolumeAsync(); // each player has its own remembered level
     }
 
     private void OnPlaybackStateChanged()
@@ -673,7 +674,7 @@ public sealed partial class IslandWindow
 
     // ---------------------------------------------------------------- volume
 
-    private float? _pendingVolume;
+    private (string? AppId, float Level)? _pendingVolume;
     private bool _volumeBusy;
     private DispatcherQueueTimer _hudTimer = null!;
     private bool _hudVisible;
@@ -683,61 +684,52 @@ public sealed partial class IslandWindow
     /// <summary>Hotkeys / mouse wheel: relative change, with a HUD when collapsed.</summary>
     public async Task ChangeVolumeAsync(float delta)
     {
-        var state = await _volume.StepAsync(VolumeAppId, delta);
-        Remember(state);
-        ShowVolume(state, hud: true);
+        var app = VolumeAppId;
+        ShowVolume(app, await _volume.StepAsync(app, delta), hud: true);
     }
 
     public async Task ToggleMuteAsync()
     {
-        var state = await _volume.ToggleMuteAsync(VolumeAppId);
-        ShowVolume(state, hud: true);
+        var app = VolumeAppId;
+        ShowVolume(app, await _volume.ToggleMuteAsync(app), hud: true);
     }
 
     /// <summary>
-    /// Reads the player's level and re-applies the remembered multiplier if the player recreated its audio
-    /// session (e.g. after switching output device), since Windows does not persist per-session channel gains.
+    /// Shows the player's level. <see cref="VolumeService"/> restores the remembered level when the player has a new
+    /// audio session (restart, output device switch) and takes over changes made in the mixer or the player.
     /// </summary>
     private async Task RefreshVolumeAsync()
     {
-        var state = await _volume.GetAsync(VolumeAppId);
-        float wanted = (float)Math.Clamp(_settings.Current.PlayerVolume, 0, 1);
-        if (state is { Muted: false } s && Math.Abs(s.Level - wanted) > 0.01f)
-            state = await _volume.SetAsync(VolumeAppId, wanted);
-        ShowVolume(state, hud: false);
-    }
-
-    private void Remember(VolumeService.VolumeState? state)
-    {
-        if (state is { Muted: false } s && Math.Abs(s.Level - _settings.Current.PlayerVolume) > 0.001)
-            _settings.Update(x => x.PlayerVolume = Math.Round(s.Level, 3));
+        var app = VolumeAppId;
+        ShowVolume(app, await _volume.GetAsync(app), hud: false);
     }
 
     /// <summary>Dragging fires many values; apply them one at a time and always end on the latest.</summary>
     private async void SetVolumeCoalesced(float level)
     {
-        _pendingVolume = level;
+        _pendingVolume = (VolumeAppId, level); // the player the user is adjusting, even if it switches meanwhile
         if (_volumeBusy)
             return;
         _volumeBusy = true;
-        VolumeService.VolumeState? state = null;
+        string? app = null;
+        VolumeState? state = null;
         while (_pendingVolume is { } next)
         {
             _pendingVolume = null;
-            state = await _volume.SetAsync(VolumeAppId, next);
+            app = next.AppId;
+            state = await _volume.SetAsync(app, next.Level);
         }
         _volumeBusy = false;
-        Remember(state);
         if (!VolumeBar.IsDragging)
-            ShowVolume(state, hud: false);
+            ShowVolume(app, state, hud: false);
     }
 
     private void OnMuteClick(object sender, RoutedEventArgs e) => _ = ToggleMuteAsync();
 
-    private void ShowVolume(VolumeService.VolumeState? state, bool hud)
+    private void ShowVolume(string? appId, VolumeState? state, bool hud)
     {
-        if (_allowClose)
-            return;
+        if (_allowClose || appId != VolumeAppId)
+            return; // a late answer about the previous player
         // No audio session (player closed / not started yet): show it as unavailable and change nothing.
         bool available = state is not null;
         VolumeBar.IsHitTestVisible = available;

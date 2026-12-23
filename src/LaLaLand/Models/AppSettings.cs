@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace LaLaLand.Models;
 
 public enum IslandPosition
@@ -168,8 +170,11 @@ public sealed class AppSettings
     public PlayerSource Source { get; set; } = PlayerSource.PreferAppleMusic;
 
     // Volume
-    /// <summary>Player volume multiplier (0 – 1) applied to the player's audio sessions; never the system volume.</summary>
-    public double PlayerVolume { get; set; } = 1.0;
+    /// <summary>
+    /// Remembered volume multiplier (0 – 1) per <see cref="PlayerKey"/>, applied to that player's audio sessions; never
+    /// the system volume. Concurrent because <see cref="Services.VolumeService"/> updates it from the thread pool.
+    /// </summary>
+    public ConcurrentDictionary<string, double> PlayerVolumes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Step for hotkeys / one mouse-wheel notch (0.01 – 0.2).</summary>
     public double VolumeStep { get; set; } = 0.05;
 
@@ -230,7 +235,7 @@ public sealed class AppSettings
         IsIslandVisible = source.IsIslandVisible;
         AutoCheckUpdates = source.AutoCheckUpdates;
         Source = source.Source;
-        PlayerVolume = source.PlayerVolume;
+        PlayerVolumes = new(source.PlayerVolumes, StringComparer.OrdinalIgnoreCase);
         VolumeStep = source.VolumeStep;
         LyricsEnabled = source.LyricsEnabled;
         ShowTranslation = source.ShowTranslation;

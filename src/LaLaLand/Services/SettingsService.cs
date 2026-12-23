@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using LaLaLand.Models;
 using Microsoft.UI.Dispatching;
 
@@ -8,13 +7,7 @@ namespace LaLaLand.Services;
 /// <summary>Loads / persists <see cref="AppSettings"/> as JSON under %AppData%\LaLaLand.</summary>
 public sealed class SettingsService
 {
-    private static readonly JsonSerializerOptions s_json = new()
-    {
-        WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() },
-    };
-
-    private readonly string _path;
+    private readonly SettingsStore _store;
     private readonly DispatcherQueueTimer _saveTimer;
 
     public static string DataDirectory { get; } = ResolveDataDirectory();
@@ -40,9 +33,11 @@ public sealed class SettingsService
     public SettingsService(DispatcherQueue dispatcher, bool persist = true)
     {
         _persist = persist;
-        _path = Path.Combine(DataDirectory, "settings.json");
-        IsFirstRun = persist && !File.Exists(_path);
-        Current = Load(_path);
+        var path = Path.Combine(DataDirectory, "settings.json");
+        IsFirstRun = persist && !File.Exists(path);
+        // A non-persisting instance (media worker) writes nothing, so it does not log either.
+        _store = new SettingsStore(path, persist, persist ? Log.Error : null);
+        Current = _store.Load();
 
         _saveTimer = dispatcher.CreateTimer();
         _saveTimer.Interval = TimeSpan.FromMilliseconds(600);
@@ -76,6 +71,12 @@ public sealed class SettingsService
         ScheduleSave();
     }
 
+    /// <summary>
+    /// Persists a value that was already applied to <see cref="Current"/> without raising <see cref="Changed"/>:
+    /// nothing in the UI is built from the remembered player volumes.
+    /// </summary>
+    public void SaveSoon() => ScheduleSave();
+
     private void ScheduleSave()
     {
         if (!_persist) return;
@@ -87,32 +88,23 @@ public sealed class SettingsService
     {
         _saveTimer.Stop();
         if (!_persist) return;
-        try
-        {
-            Directory.CreateDirectory(DataDirectory);
-            var tmp = _path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(Current, s_json));
-            File.Move(tmp, _path, overwrite: true);
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Saving settings failed", ex);
-        }
+        _store.Save(Current);
     }
 
-    public string ExportJson() => JsonSerializer.Serialize(Current, s_json);
+    public string ExportJson() => JsonSerializer.Serialize(Current, SettingsStore.Json);
 
     public bool TryImportJson(string json, out string? error)
     {
         try
         {
-            var imported = JsonSerializer.Deserialize<AppSettings>(json, s_json);
+            var imported = JsonSerializer.Deserialize<AppSettings>(json, SettingsStore.Json);
             if (imported is null)
             {
                 error = "配置文件内容为空或格式无效";
                 return false;
             }
-            Normalize(imported);
+            SettingsStore.Normalize(imported);
+            _store.AllowReplace();
             Current.CopyFrom(imported);
             Changed?.Invoke();
             LyricPaintChanged?.Invoke();
@@ -130,47 +122,11 @@ public sealed class SettingsService
     public void ResetToDefaults()
     {
         var defaults = new AppSettings();
-        Normalize(defaults);
+        SettingsStore.Normalize(defaults);
+        _store.AllowReplace();
         Current.CopyFrom(defaults);
         Changed?.Invoke();
         LyricPaintChanged?.Invoke();
         SaveNow();
-    }
-
-    private static AppSettings Load(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), s_json);
-                if (settings != null)
-                {
-                    Normalize(settings);
-                    return settings;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Loading settings failed, using defaults", ex);
-        }
-        return new AppSettings();
-    }
-
-    private static void Normalize(AppSettings settings)
-    {
-        settings.SongLyricCalibrations ??= new();
-        settings.Hotkeys ??= AppSettings.DefaultHotkeys();
-        settings.LyricChineseFontFamily ??= settings.LyricFontFamily ?? "";
-        settings.LyricEnglishFontFamily ??= settings.LyricFontFamily ?? "";
-        settings.LyricFontColor = Controls.LyricColors.Hex(Controls.LyricColors.Parse(settings.LyricFontColor));
-        settings.LyricGradientStrength = Controls.LyricColors.Unit(settings.LyricGradientStrength);
-        settings.LyricOpacity = Controls.LyricColors.Unit(settings.LyricOpacity);
-        settings.LyricFontSize = double.IsFinite(settings.LyricFontSize) ? Math.Clamp(settings.LyricFontSize, 12, 28) : 18;
-        settings.LyricsPanelHeight = double.IsFinite(settings.LyricsPanelHeight) ? Math.Clamp(settings.LyricsPanelHeight, 160, 420) : 236;
-        // Fill in actions added in newer versions
-        foreach (var (action, binding) in AppSettings.DefaultHotkeys())
-            settings.Hotkeys.TryAdd(action, binding);
     }
 }

@@ -6,7 +6,7 @@ namespace LaLaLand.Services;
 /// <summary>
 /// Player-only volume through Windows Core Audio. SMTC has no volume API, so we scale the player's own audio
 /// sessions — never the system/device volume. The level is a multiplier on top of the player's in-app volume and
-/// its slider in the Windows volume mixer.
+/// its slider in the Windows volume mixer. Levels are remembered per player, see <see cref="PlayerVolumeController"/>.
 /// <para>
 /// Sessions are searched on every active playback device (players may not use the default one) and matched by
 /// package / process. Volume is applied through <c>ISimpleAudioVolume</c> where available, otherwise through
@@ -16,54 +16,55 @@ namespace LaLaLand.Services;
 /// </summary>
 public sealed class VolumeService
 {
-    public readonly record struct VolumeState(float Level, bool Muted);
-
     private static readonly Guid IID_IAudioSessionManager2 = new("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
     private const int eRender = 0, DEVICE_STATE_ACTIVE = 1, CLSCTX_ALL = 0x17;
+    private const int AudioSessionStateActive = 1, AudioSessionStateExpired = 2;
 
     private readonly object _lock = new();
-    private readonly Dictionary<string, float> _unmuteLevels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly PlayerVolumeController _controller = new();
+    private readonly Func<IDictionary<string, double>> _memory;
+
+    /// <param name="memory">Remembered level per <see cref="Models.PlayerKey"/>; must be safe for concurrent access.</param>
+    public VolumeService(Func<IDictionary<string, double>> memory) => _memory = memory;
+
+    /// <summary>Raised on a thread-pool thread after a remembered level changed.</summary>
+    public event Action? MemoryChanged;
 
     /// <summary>Current level, or null when the player has no audio session (nothing is changed then).</summary>
-    public Task<VolumeState?> GetAsync(string? appId) => Run(appId, target => target.Read());
+    public Task<VolumeState?> GetAsync(string? appId) =>
+        Run(appId, (id, sessions) => _controller.Get(id, sessions, _memory()));
 
-    public Task<VolumeState?> SetAsync(string? appId, float level) => Run(appId, target =>
-    {
-        target.SetLevel(Math.Clamp(level, 0f, 1f));
-        return target.Read();
-    });
+    public Task<VolumeState?> SetAsync(string? appId, float level) =>
+        Run(appId, (id, sessions) => _controller.Set(id, sessions, _memory(), level));
 
-    public Task<VolumeState?> StepAsync(string? appId, float delta) => Run(appId, target =>
-    {
-        var current = target.Read();
-        float from = current.Muted ? 0 : current.Level;
-        target.SetLevel(Math.Clamp(from + delta, 0f, 1f));
-        return target.Read();
-    });
+    public Task<VolumeState?> StepAsync(string? appId, float delta) =>
+        Run(appId, (id, sessions) => _controller.Step(id, sessions, _memory(), delta));
 
-    public Task<VolumeState?> ToggleMuteAsync(string? appId) => Run(appId, target =>
-    {
-        target.SetMute(!target.Read().Muted);
-        return target.Read();
-    });
+    public Task<VolumeState?> ToggleMuteAsync(string? appId) =>
+        Run(appId, (id, sessions) => _controller.ToggleMute(id, sessions, _memory()));
 
-    private Task<VolumeState?> Run(string? appId, Func<PlayerTarget, VolumeState> work) => Task.Run(() =>
+    private Task<VolumeState?> Run(string? appId, Func<string, IReadOnlyList<IPlayerSession>, VolumeState?> work) => Task.Run(() =>
     {
         if (string.IsNullOrEmpty(appId))
             return (VolumeState?)null;
+        VolumeState? state = null;
+        bool changed = false;
         try
         {
-            var sessions = FindPlayerSessions(appId);
-            if (sessions.Count == 0)
-                return null;
+            // Enumerating inside the lock keeps the read, the decision and the writes of one operation together.
             lock (_lock)
-                return work(new PlayerTarget(this, appId, sessions));
+            {
+                try { state = work(appId, FindPlayerSessions(appId)); }
+                finally { changed = _controller.TakeMemoryChanged(); }
+            }
         }
         catch (Exception ex)
         {
             Log.Error("Volume operation failed", ex);
-            return null;
         }
+        if (changed)
+            MemoryChanged?.Invoke();
+        return state;
     });
 
     /// <summary>Processes that own the player's audio sessions (e.g. AMPLibraryAgent.exe for Apple Music).</summary>
@@ -87,7 +88,7 @@ public sealed class VolumeService
     // ---------------------------------------------------------------- session discovery
 
     /// <summary>All audio sessions of the SMTC source app, across every active playback device.</summary>
-    private static List<ISessionVolume> FindPlayerSessions(string appId, List<uint>? pidsOut = null)
+    private static List<IPlayerSession> FindPlayerSessions(string appId, List<uint>? pidsOut = null)
     {
         // "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App" -> package name "AppleInc.AppleMusicWin";
         // "Spotify.exe" / "C:\...\cloudmusic.exe" -> process name.
@@ -132,7 +133,9 @@ public sealed class VolumeService
                 .ToHashSet();
             pidsOut?.AddRange(pids);
 
-            var result = new List<ISessionVolume>();
+            var result = new List<IPlayerSession>();
+            if (pidsOut is not null)
+                return result; // only the processes were asked for
             foreach (var c in candidates.Where(c => pids.Contains(c.Pid)))
             {
                 if (SessionVolume.TryCreate(c.Session) is { } volume)
@@ -164,18 +167,43 @@ public sealed class VolumeService
 
     // ---------------------------------------------------------------- volume targets
 
-    private interface ISessionVolume
-    {
-        float GetLevel();
-        void SetLevel(float level);
-    }
-
-    private static class SessionVolume
+    private abstract class SessionVolume : IPlayerSession
     {
         private static readonly Guid IID_ISimpleAudioVolume = new("87CE5498-68D6-44E5-9215-6F7E9E0E62A1");
         private static readonly Guid IID_IChannelAudioVolume = new("1C158861-B533-4B30-B1CF-E853E51C59B8");
 
-        public static ISessionVolume? TryCreate(IntPtr session)
+        public string Id { get; private set; } = "";
+        public bool IsActive { get; private set; }
+        public bool IsExpired { get; private set; }
+        public float Level { get => GetLevel(); set => SetLevel(value); }
+
+        protected abstract float GetLevel();
+        protected abstract void SetLevel(float level);
+
+        public static SessionVolume? TryCreate(IntPtr session)
+        {
+            try
+            {
+                if (Wrap(session) is not { } volume)
+                    return null;
+                var control = (IAudioSessionControl2)Marshal.GetObjectForIUnknown(session);
+                control.GetSessionInstanceIdentifier(out var idPtr);
+                volume.Id = Marshal.PtrToStringUni(idPtr) ?? "";
+                Marshal.FreeCoTaskMem(idPtr);
+                control.GetState(out int state);
+                volume.IsActive = state == AudioSessionStateActive;
+                volume.IsExpired = state == AudioSessionStateExpired;
+                _ = volume.Level; // a dying session must not fail the whole operation later
+                return volume;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Reading an audio session failed", ex);
+                return null;
+            }
+        }
+
+        private static SessionVolume? Wrap(IntPtr session)
         {
             var iid = IID_ISimpleAudioVolume;
             if (Marshal.QueryInterface(session, ref iid, out var simple) == 0)
@@ -192,15 +220,15 @@ public sealed class VolumeService
             return null;
         }
 
-        private sealed class Simple(ISimpleAudioVolume volume) : ISessionVolume
+        private sealed class Simple(ISimpleAudioVolume volume) : SessionVolume
         {
-            public float GetLevel()
+            protected override float GetLevel()
             {
                 volume.GetMasterVolume(out float level);
                 return level;
             }
 
-            public void SetLevel(float level)
+            protected override void SetLevel(float level)
             {
                 var ctx = Guid.Empty;
                 volume.SetMasterVolume(level, ref ctx);
@@ -208,9 +236,9 @@ public sealed class VolumeService
         }
 
         /// <summary>Per-channel gain of the session: multiplies with the mixer slider, which stays untouched.</summary>
-        private sealed class Channel(IChannelAudioVolume volume) : ISessionVolume
+        private sealed class Channel(IChannelAudioVolume volume) : SessionVolume
         {
-            public float GetLevel()
+            protected override float GetLevel()
             {
                 volume.GetChannelCount(out uint count);
                 if (count == 0)
@@ -224,48 +252,12 @@ public sealed class VolumeService
                 return max;
             }
 
-            public void SetLevel(float level)
+            protected override void SetLevel(float level)
             {
                 volume.GetChannelCount(out uint count);
                 var ctx = Guid.Empty;
                 for (uint i = 0; i < count; i++)
                     volume.SetChannelVolume(i, level, ref ctx);
-            }
-        }
-    }
-
-    /// <summary>All sessions of one player, driven together. Mute = level 0 with the previous level remembered.</summary>
-    private sealed class PlayerTarget(VolumeService owner, string appId, List<ISessionVolume> sessions)
-    {
-        public VolumeState Read()
-        {
-            float level = sessions[0].GetLevel();
-            bool muted = level <= 0.0001f && owner._unmuteLevels.ContainsKey(appId);
-            return new VolumeState(muted ? owner._unmuteLevels[appId] : level, muted);
-        }
-
-        public void SetLevel(float level)
-        {
-            owner._unmuteLevels.Remove(appId);
-            foreach (var s in sessions)
-                s.SetLevel(level);
-        }
-
-        public void SetMute(bool mute)
-        {
-            if (mute)
-            {
-                float current = sessions[0].GetLevel();
-                owner._unmuteLevels[appId] = current > 0.0001f ? current : 1f;
-                foreach (var s in sessions)
-                    s.SetLevel(0);
-            }
-            else
-            {
-                float restore = owner._unmuteLevels.TryGetValue(appId, out var l) ? l : 1f;
-                owner._unmuteLevels.Remove(appId);
-                foreach (var s in sessions)
-                    s.SetLevel(restore);
             }
         }
     }
