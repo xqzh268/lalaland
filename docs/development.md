@@ -7,7 +7,7 @@
 | 项目 | 当前配置 |
 | --- | --- |
 | 开发系统 | Windows；完整UI构建与运行需要Windows环境 |
-| .NET | .NET 8 SDK，目标`net8.0-windows10.0.22621.0` |
+| .NET | .NET 10 SDK，目标`net10.0-windows10.0.22621.0` |
 | 最低系统目标 | Windows 10 2004，`10.0.19041.0` |
 | Windows SDK引用 | 由目标框架解析；项目指定Windows SDK包版本`10.0.22621.57` |
 | Windows App SDK | `Microsoft.WindowsAppSDK` 1.8.260921001 |
@@ -23,7 +23,7 @@ dotnet --list-sdks
 dotnet --list-runtimes
 ```
 
-确认有8.x SDK。默认发布运行所需的框架是`Microsoft.NETCore.App 8.x`；安装.NET 8 Runtime、.NET 8 Desktop Runtime或相应SDK均可提供它。Windows App SDK自包含与.NET自包含是两个不同开关。
+确认有10.x SDK；仓库的`global.json`要求10.0.100或更高的10.0版本，缺少时`dotnet`会直接报错。默认发布运行所需的框架是`Microsoft.NETCore.App 10.x`；安装.NET 10 Runtime、.NET 10 Desktop Runtime或相应SDK均可提供它。Windows App SDK自包含与.NET自包含是两个不同开关。
 
 ## 目录结构
 
@@ -39,14 +39,16 @@ src/LaLaLand/
   Models/                           设置、曲目信息、校准与字体脚本
   Interop/                          原生窗口、背景合成、消息循环
   Assets/                           应用图标
-tests/LaLaLand.Lyrics.Tests/         直接编译部分生产代码的控制台回归
+tests/LaLaLand.Lyrics.Tests/         直接编译部分生产代码的歌词控制台回归
+tests/LaLaLand.Settings.Tests/       设置恢复与音量记忆的控制台回归
+.github/workflows/ci.yml            离线测试与构建
 tools/                              PowerShell验证与调试工具
 docs/                               使用、开发、架构、测试与排查说明
 publish/                            本机发布目录，Git忽略
 output/                             本机验证报告与调试产物，Git忽略
 ```
 
-解决方案只包含应用项目；歌词控制台测试需单独运行，不能仅以解决方案构建判断测试结果。
+解决方案只包含应用项目；`tests/`下的控制台测试需单独运行，不能仅以解决方案构建判断测试结果。
 
 ## 构建与启动
 
@@ -55,7 +57,7 @@ output/                             本机验证报告与调试产物，Git忽�
 ```powershell
 dotnet restore src/LaLaLand/LaLaLand.csproj -p:Platform=x64
 dotnet build src/LaLaLand/LaLaLand.csproj -c Debug -p:Platform=x64
-& ./src/LaLaLand/bin/x64/Debug/net8.0-windows10.0.22621.0/win-x64/LaLaLand.exe
+& ./src/LaLaLand/bin/x64/Debug/net10.0-windows10.0.22621.0/win-x64/LaLaLand.exe
 ```
 
 Release构建：
@@ -74,7 +76,7 @@ dotnet build src/LaLaLand/LaLaLand.csproj -c Release -p:Platform=x64
 dotnet publish src/LaLaLand/LaLaLand.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained false -o publish/LaLaLand-win-x64
 ```
 
-项目默认`WindowsAppSDKSelfContained=true`、`SelfContained=false`，所以目录包含Windows App SDK，但目标电脑仍需.NET 8 Runtime。保留全部DLL、`Assets`、PRI及配置文件；单独拷贝EXE不能构成可运行分发。
+项目默认`WindowsAppSDKSelfContained=true`、`SelfContained=false`，所以目录包含Windows App SDK，但目标电脑仍需.NET 10 Runtime。保留全部DLL、`Assets`、PRI及配置文件；单独拷贝EXE不能构成可运行分发。
 
 ### 包含.NET运行时
 
@@ -98,7 +100,7 @@ dotnet publish src/LaLaLand/LaLaLand.csproj -c Release -p:Platform=ARM64 -r win-
 
 应用在`Program.Main`最先调用`VelopackApp.Build().Run()`，`UpdateService`通过GitHub Releases检查更新；环境变量`LALALAND_UPDATE_SOURCE`可指向本地HTTP目录用于测试。设置→关于提供检查、下载与重启安装，`AutoCheckUpdates`控制后台检查（启动后30秒，之后每12小时）。便携zip（解压到任意目录）与Setup.exe安装版都能原地自更新，覆盖软件当前所在目录；开发版仅提示。
 
-维护者一次性安装CLI：`dotnet tool install -g vpk`。发布流程：
+维护者一次性安装CLI：`dotnet tool install -g vpk`。`vpk`自身面向.NET 8，打包脚本会让它在.NET 10上运行；单独执行`vpk`且未安装.NET 8时，先设置`$env:DOTNET_ROLL_FORWARD='Major'`。发布流程：
 
 1. 更新`LaLaLand.csproj`的`<Version>`（语义化版本），提交并打`vX.Y.Z`标签。
 2. 运行`./tools/package-release.ps1`生成`output/velopack/releases/`（Setup.exe、完整包、增量包、`releases.win.json`），脚本会先下载上一版以生成增量包。

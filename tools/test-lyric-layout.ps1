@@ -17,7 +17,7 @@ New-Item -ItemType Directory -Path $testDirectory -Force | Out-Null
 $hotkeys = @{}
 foreach ($action in @('PlayPause','Next','Previous','ToggleFavorite','ToggleLyrics','ToggleIsland','VolumeUp','VolumeDown','ToggleMute')) { $hotkeys[$action] = $null }
 @{ IsIslandVisible = $false; LyricsEnabled = $false; Hotkeys = $hotkeys } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $testDirectory 'settings.json') -Encoding utf8
-$exe = Join-Path $projectRoot 'src\LaLaLand\bin\x64\Debug\net8.0-windows10.0.22621.0\win-x64\LaLaLand.exe'
+$exe = Join-Path $projectRoot 'src\LaLaLand\bin\x64\Debug\net10.0-windows10.0.22621.0\win-x64\LaLaLand.exe'
 $startInfo = New-Object System.Diagnostics.ProcessStartInfo
 $startInfo.FileName = $exe
 $startInfo.WorkingDirectory = Split-Path -Path $exe -Parent

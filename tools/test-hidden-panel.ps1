@@ -32,7 +32,7 @@ for ($i = 0; $i -lt $actions.Count; $i++) { $hotkeys[$actions[$i]] = @{ Modifier
 # app select the optimized game policy and stop it before the lifecycle assertions run.
 $settings = @{ IsIslandVisible = $false; HideWhenIdle = $false; LyricsEnabled = $false; GamePresentation = 'Full'; Hotkeys = $hotkeys }
 $settings | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $testDirectory 'settings.json') -Encoding utf8
-$exe = Join-Path $projectRoot 'src\LaLaLand\bin\x64\Debug\net8.0-windows10.0.22621.0\win-x64\LaLaLand.exe'
+$exe = Join-Path $projectRoot 'src\LaLaLand\bin\x64\Debug\net10.0-windows10.0.22621.0\win-x64\LaLaLand.exe'
 $startInfo = New-Object System.Diagnostics.ProcessStartInfo
 $startInfo.FileName = $exe
 $startInfo.WorkingDirectory = Split-Path -Path $exe -Parent

@@ -13,6 +13,8 @@ $version = ([xml](Get-Content $project)).Project.PropertyGroup.Version | Where-O
 $repo = 'https://github.com/xqzh268/lalaland'
 $publish = "output/velopack/publish-$version"
 $releases = "output/velopack/releases"
+# vpk itself targets .NET 8; let it run on the installed .NET 10.
+$env:DOTNET_ROLL_FORWARD = 'Major'
 
 dotnet publish $project -c Release -p:Platform=x64 -r win-x64 --self-contained false -o $publish
 if ($LASTEXITCODE) { throw 'publish failed' }
@@ -25,7 +27,7 @@ vpk download github --repoUrl $repo --outputDir $releases 2>&1 | Out-Host
 
 $pack = @('pack', '--packId', 'LaLaLandApp', '--packVersion', $version, '--packDir', $publish, '--mainExe', 'LaLaLand.exe',
     '--packTitle', 'LaLaLand', '--packAuthors', 'LaLaLand', '--icon', 'src/LaLaLand/Assets/LaLaLand-v2.ico',
-    '--framework', 'net8.0-x64-desktop', '--outputDir', $releases)
+    '--framework', 'net10.0-x64-desktop', '--outputDir', $releases)
 if ($Notes) { $pack += @('--releaseNotes', $Notes) }
 vpk @pack
 if ($LASTEXITCODE) { throw 'vpk pack failed' }
