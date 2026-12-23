@@ -103,6 +103,7 @@
                         x:Name="MiniVisualizer"
                         Grid.Column="2"
                         Height="16"
+                        HorizontalAlignment="Right"
                         VerticalAlignment="Center"
                         Orientation="Horizontal"
                         Spacing="2.5">
@@ -111,6 +112,9 @@
                         <Rectangle Width="3" Height="16" RadiusX="1.5" RadiusY="1.5" />
                         <Rectangle Width="3" Height="16" RadiusX="1.5" RadiusY="1.5" />
                     </StackPanel>
+
+                    <!-- An ongoing timer while music owns the pill -->
+                    <controls:RingGauge x:Name="MiniRing" Grid.Column="2" Width="16" Height="16" HorizontalAlignment="Right" VerticalAlignment="Center" Thickness="2.5" Visibility="Collapsed" />
 
                     <StackPanel
                         x:Name="MiniControls"
@@ -196,6 +200,7 @@
                                     TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                             <StackPanel Grid.Column="2" VerticalAlignment="Top" Orientation="Horizontal">
+                                <StackPanel x:Name="ModuleTabs" Orientation="Horizontal" />
                                 <Button
                                     x:Name="PinButton"
                                     AutomationProperties.Name="置顶面板"
@@ -298,6 +303,9 @@
                                 TextAlignment="Right" />
                         </Grid>
                     </Grid>
+
+                    <!-- Pages of the small tools; they replace the now-playing card -->
+                    <Grid x:Name="ModuleHost" />
 
                     <controls:LyricsPanel x:Name="LyricsView" Grid.Row="1" />
                     <controls:LyricFlowPanel x:Name="LyricFlow" Grid.Row="1" />

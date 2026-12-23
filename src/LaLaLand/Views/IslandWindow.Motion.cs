@@ -161,13 +161,14 @@ public sealed partial class IslandWindow
         string leading = $"Vector3(p.AX * {dx}, {dy}, 0)";
         string trailing = $"Vector3((p.AX - 1) * {dx}, {dy}, 0)";
         string centre = $"Vector3((p.AX - 0.5) * {dx}, {dy}, 0)";
-        string text = _settings.Current.CollapsedStyle == CollapsedStyle.LyricOnly ? centre : leading;
+        string text = Style == CollapsedStyle.LyricOnly ? centre : leading;
 
         BindTranslation(MiniCoverBorder, leading);
         BindTranslation(TickerHost, text);
         BindTranslation(VolumeHud, text);
         BindTranslation(MiniVisualizer, trailing);
         BindTranslation(MiniControls, trailing);
+        BindTranslation(MiniRing, trailing);
     }
 
     private void BindTranslation(Microsoft.UI.Xaml.UIElement element, string expression)
@@ -246,6 +247,11 @@ public sealed partial class IslandWindow
             target = IslandState.Expanded;
         if (target == _state)
             return;
+
+        if (target == IslandState.Full)
+            ShowPage(null);
+        else if (_state == IslandState.Collapsed)
+            ShowPage(DefaultPage());
 
         var from = _state;
         _state = target;

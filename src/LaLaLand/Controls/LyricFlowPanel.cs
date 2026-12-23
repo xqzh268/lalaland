@@ -72,6 +72,7 @@ public sealed class LyricFlowPanel : Grid
     private readonly TextShaper _mainShaper = new(null, 18, FontWeights.Bold);
     private readonly TextShaper _translationShaper = new(null, 13.5, FontWeights.Normal);
     private Brush _foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+    private Brush? _shadow;
     private readonly List<LineView> _lines = [];
     private readonly DispatcherQueueTimer _scrollTimer;
     private readonly DispatcherQueueTimer _browseResetTimer;
@@ -271,6 +272,17 @@ public sealed class LyricFlowPanel : Grid
         {
             line.Main?.SetForeground(foreground);
             line.Translation?.SetForeground(foreground);
+        }
+    }
+
+    /// <summary>Soft contrast behind every line when the island has no background; null = none.</summary>
+    public void SetShadow(Brush? shadow)
+    {
+        _shadow = shadow;
+        foreach (var line in _lines)
+        {
+            line.Main?.SetShadow(shadow);
+            line.Translation?.SetShadow(shadow);
         }
     }
 
@@ -521,12 +533,14 @@ public sealed class LyricFlowPanel : Grid
         if (view.Main is not null)
             return;
         view.Main = new SweepText { DimOpacity = 0.42 };
+        view.Main.SetShadow(_shadow);
         view.Main.SetContent(view.Line.DisplayText, view.Tokens, _mainShaper, _foreground);
         _canvas.Children.Add(view.Main);
         if (view.TranslationTokens is not null)
         {
             var secondary = view.Line.SecondaryText(_showTranslation, _showRomaji) ?? "";
             view.Translation = new SweepText { DimOpacity = 1, Opacity = 0.7 };
+            view.Translation.SetShadow(_shadow);
             view.Translation.SetContent(secondary, view.TranslationTokens, _translationShaper, _foreground);
             view.Translation.SetLitAll(true);
             _canvas.Children.Add(view.Translation);

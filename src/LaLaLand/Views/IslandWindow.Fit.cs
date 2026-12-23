@@ -28,7 +28,8 @@ public sealed partial class IslandWindow
     private DispatcherQueueTimer _morphTimer = null!;
     private TextFitter.Fit? _pendingMorph;
 
-    private CollapsedStyle Style => _settings.Current.CollapsedStyle;
+    /// <summary>What the pill looks like right now: modules are plain centred text.</summary>
+    private CollapsedStyle Style => _pillModule is null ? _settings.Current.CollapsedStyle : CollapsedStyle.LyricOnly;
 
     /// <summary>Upper bound for the collapsed width (the fixed width when fitting is off).</summary>
     private double CollapsedMaxWidth => Style == CollapsedStyle.CoverAndControls
@@ -38,7 +39,7 @@ public sealed partial class IslandWindow
     private bool FitEnabled => _settings.Current.FitCollapsedToLyrics && Style != CollapsedStyle.CoverAndControls;
 
     /// <summary>Horizontal space taken by everything except the text (paddings, cover, spacing, equaliser / buttons).</summary>
-    private double CollapsedChrome => Style switch
+    private double CollapsedChrome => (RingVisible ? Style == CollapsedStyle.LyricOnly ? 2 * RingRoom : RingRoom : 0) + Style switch
     {
         CollapsedStyle.LyricOnly => 18 + 18,
         CollapsedStyle.CoverAndControls => 6 + 26 + 10 + 10 + 90 - 6 + 12,
@@ -178,7 +179,7 @@ public sealed partial class IslandWindow
     {
         _morphTimer.Stop();
         _pendingMorph = null;
-        if (_state != IslandState.Collapsed || _notice is not null || Style == CollapsedStyle.CoverAndControls || nextIndex >= _lyrics.Lines.Count)
+        if (_state != IslandState.Collapsed || _notice is not null || _pillModule is not null || Style == CollapsedStyle.CoverAndControls || nextIndex >= _lyrics.Lines.Count)
             return;
         if (!FitEnabled && !_settings.Current.CollapsedShowTranslation)
             return;

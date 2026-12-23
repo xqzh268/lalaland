@@ -23,6 +23,8 @@ public sealed partial class SweepText : Canvas
         public required Grid Root;
         public required TextBlock Lit;
         public required InsetClip Clip;
+        /// <summary>Copy behind the text; only exists while a shadow is wanted.</summary>
+        public TextBlock? Shadow;
         public Token Token;
         /// <summary>Explicit element width (measured width rounded up + slack) so clip maths has no layout surprises.</summary>
         public double ElementWidth;
@@ -34,6 +36,7 @@ public sealed partial class SweepText : Canvas
     private readonly TextBlock _ellipsis = new() { Text = "…", Visibility = Visibility.Collapsed };
     private IReadOnlyList<Token> _tokens = [];
     private TextShaper? _shaper;
+    private Brush? _shadow;
     private string _text = "";
     private double _dimOpacity = 0.45;
     private (TimeSpan Start, TimeSpan End)[]? _times;
@@ -96,6 +99,7 @@ public sealed partial class SweepText : Canvas
             dim.Opacity = _dimOpacity;
             shaper.Style(dim, t.Text);
             shaper.Style(v.Lit, t.Text);
+            StyleShadow(v);
             v.Root.Visibility = Visibility.Visible;
             SetLit(v, 0);
         }
@@ -116,6 +120,37 @@ public sealed partial class SweepText : Canvas
             x += _tokens[i].Width + _tokens[i].Gap;
         }
         _ellipsis.Foreground = foreground;
+    }
+
+    /// <summary>Puts a slightly offset copy in <paramref name="shadow"/>'s colour behind the text; null removes it.</summary>
+    public void SetShadow(Brush? shadow)
+    {
+        if (shadow is null && _shadow is null)
+            return;
+        _shadow = shadow;
+        foreach (var v in _visuals)
+            StyleShadow(v);
+    }
+
+    private void StyleShadow(TokenVisual v)
+    {
+        if (_shadow is null)
+        {
+            if (v.Shadow is not null)
+                v.Root.Children.Remove(v.Shadow);
+            v.Shadow = null;
+            return;
+        }
+        if (v.Shadow is null)
+        {
+            v.Shadow = new TextBlock { TextWrapping = TextWrapping.NoWrap, Translation = new Vector3(0.8f, 1f, 0) };
+            SetZIndex(v.Shadow, -1); // behind, without disturbing the order of the two text copies
+            v.Root.Children.Add(v.Shadow);
+        }
+        v.Shadow.Foreground = _shadow;
+        v.Shadow.Width = v.ElementWidth;
+        if (v.Token.Text is { } text)
+            _shaper?.Style(v.Shadow, text);
     }
 
     private TokenVisual CreateVisual()

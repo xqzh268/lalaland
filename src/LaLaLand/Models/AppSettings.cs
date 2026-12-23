@@ -34,6 +34,8 @@ public enum IslandMaterial
     Solid,
     /// <summary>Blurred, colour-rich backdrop derived from the album artwork.</summary>
     AlbumGlow,
+    /// <summary>No background, rim or highlights at all; lyrics get a soft shadow instead.</summary>
+    Transparent,
 }
 
 public enum PlayerSource
@@ -80,6 +82,7 @@ public enum HotkeyAction
     ToggleClickThrough,
     LyricOffsetAdvance,
     LyricOffsetDelay,
+    ToggleTimer,
 }
 
 public enum LyricColorMode { Album, Custom }
@@ -190,6 +193,27 @@ public sealed class AppSettings
     /// <summary>Step for hotkeys / one mouse-wheel notch (0.01 – 0.2).</summary>
     public double VolumeStep { get; set; } = 0.05;
 
+    // Small tools, all off by default: LaLaLand is a music island first
+    public bool TimerEnabled { get; set; }
+    public bool TimerSound { get; set; } = true;
+    public int PomodoroFocusMinutes { get; set; } = 25;
+    public int PomodoroShortBreakMinutes { get; set; } = 5;
+    public int PomodoroLongBreakMinutes { get; set; } = 15;
+    /// <summary>Focus phases before the long break.</summary>
+    public int PomodoroRounds { get; set; } = 4;
+    /// <summary>Start the next phase by itself instead of waiting for the user.</summary>
+    public bool PomodoroAutoContinue { get; set; }
+    /// <summary>Query AI subscriptions and API balances; the accounts themselves are in quota.json.</summary>
+    public bool QuotaEnabled { get; set; }
+    public int QuotaRefreshMinutes { get; set; } = 10;
+    public bool QuotaAlerts { get; set; } = true;
+    /// <summary>Warn when an allowance drops to this share; a second warning follows at 5 %.</summary>
+    public int QuotaAlertPercent { get; set; } = 20;
+    /// <summary>Account shown as a ring next to the lyrics; empty = none.</summary>
+    public string QuotaRingAccount { get; set; } = "";
+    /// <summary>Show time and date while nothing is playing (instead of hiding).</summary>
+    public bool ShowIdleClock { get; set; }
+
     // Lyrics
     public bool LyricsEnabled { get; set; } = true;
     public bool ShowTranslation { get; set; } = true;
@@ -251,6 +275,19 @@ public sealed class AppSettings
         Source = source.Source;
         PlayerVolumes = new(source.PlayerVolumes, StringComparer.OrdinalIgnoreCase);
         VolumeStep = source.VolumeStep;
+        TimerEnabled = source.TimerEnabled;
+        TimerSound = source.TimerSound;
+        PomodoroFocusMinutes = source.PomodoroFocusMinutes;
+        PomodoroShortBreakMinutes = source.PomodoroShortBreakMinutes;
+        PomodoroLongBreakMinutes = source.PomodoroLongBreakMinutes;
+        PomodoroRounds = source.PomodoroRounds;
+        PomodoroAutoContinue = source.PomodoroAutoContinue;
+        ShowIdleClock = source.ShowIdleClock;
+        QuotaEnabled = source.QuotaEnabled;
+        QuotaRefreshMinutes = source.QuotaRefreshMinutes;
+        QuotaAlerts = source.QuotaAlerts;
+        QuotaAlertPercent = source.QuotaAlertPercent;
+        QuotaRingAccount = source.QuotaRingAccount;
         LyricsEnabled = source.LyricsEnabled;
         ShowTranslation = source.ShowTranslation;
         ShowRomaji = source.ShowRomaji;

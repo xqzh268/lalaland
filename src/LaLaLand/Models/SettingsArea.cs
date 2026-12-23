@@ -25,7 +25,9 @@ public enum SettingsArea
     Hotkeys = 1 << 11,
     /// <summary>Read at the moment of use; nothing has to be refreshed.</summary>
     OnDemand = 1 << 12,
-    All = (1 << 13) - 1,
+    /// <summary>Which small tools (timer, clock) the island offers.</summary>
+    Modules = 1 << 13,
+    All = (1 << 14) - 1,
 }
 
 /// <summary>
@@ -96,6 +98,20 @@ public sealed class SettingsTracker
 
         (nameof(AppSettings.Source), SettingsArea.PlayerSource, s => s.Source),
         (nameof(AppSettings.Hotkeys), SettingsArea.Hotkeys, s => Entries(s.Hotkeys)),
+
+        (nameof(AppSettings.TimerEnabled), SettingsArea.Modules, s => s.TimerEnabled),
+        (nameof(AppSettings.ShowIdleClock), SettingsArea.Modules, s => s.ShowIdleClock),
+        (nameof(AppSettings.PomodoroFocusMinutes), SettingsArea.Modules, s => s.PomodoroFocusMinutes),
+        (nameof(AppSettings.PomodoroShortBreakMinutes), SettingsArea.Modules, s => s.PomodoroShortBreakMinutes),
+        (nameof(AppSettings.PomodoroLongBreakMinutes), SettingsArea.Modules, s => s.PomodoroLongBreakMinutes),
+        (nameof(AppSettings.PomodoroRounds), SettingsArea.Modules, s => s.PomodoroRounds),
+        (nameof(AppSettings.QuotaEnabled), SettingsArea.Modules, s => s.QuotaEnabled),
+        (nameof(AppSettings.QuotaRefreshMinutes), SettingsArea.Modules, s => s.QuotaRefreshMinutes),
+        (nameof(AppSettings.QuotaRingAccount), SettingsArea.Modules, s => s.QuotaRingAccount),
+        (nameof(AppSettings.QuotaAlerts), SettingsArea.OnDemand, s => s.QuotaAlerts),
+        (nameof(AppSettings.QuotaAlertPercent), SettingsArea.OnDemand, s => s.QuotaAlertPercent),
+        (nameof(AppSettings.PomodoroAutoContinue), SettingsArea.OnDemand, s => s.PomodoroAutoContinue),
+        (nameof(AppSettings.TimerSound), SettingsArea.OnDemand, s => s.TimerSound),
 
         (nameof(AppSettings.HoverExpandDelayMs), SettingsArea.OnDemand, s => s.HoverExpandDelayMs),
         (nameof(AppSettings.CollapseDelayMs), SettingsArea.OnDemand, s => s.CollapseDelayMs),

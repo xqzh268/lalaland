@@ -16,5 +16,7 @@
     <Compile Include="../../src/LaLaLand/Services/PlayerVolumeController.cs" Link="PlayerVolumeController.cs" />
     <Compile Include="../../src/LaLaLand/Services/SettingsStore.cs" Link="SettingsStore.cs" />
     <Compile Include="../../src/LaLaLand/Services/StepCoalescer.cs" Link="StepCoalescer.cs" />
+    <Compile Include="../../src/LaLaLand/Services/TimerEngine.cs" Link="TimerEngine.cs" />
+    <Compile Include="../../src/LaLaLand/Services/Quota/*.cs" LinkBase="Quota" />
   </ItemGroup>
 </Project>

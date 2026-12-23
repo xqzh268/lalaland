@@ -111,6 +111,7 @@ public sealed partial class IslandWindow : Window
         InitAudio();
         InitVinyl();
         InitFrames();
+        InitModules();
         InitPlayback();
 
         Root.PointerEntered += (_, _) => OnPointerEnteredIsland();
@@ -237,11 +238,12 @@ public sealed partial class IslandWindow : Window
         _media.PlaybackStateChanged -= OnPlaybackStateChanged;
         _media.TimelineChanged -= OnTimelineChanged;
         _lyricsService.Changed -= OnLyricsChanged;
+        ShutdownModules();
         _lyricsCts?.Cancel();
         _pendingVolume = null;
         _analyzer.Dispose();
         foreach (var timer in new[] { _watchTimer, _settleTimer, _hoverTimer, _collapseTimer, _regionTimer,
-                     _hideTimer, _leaveTimer, _gamePeekTimer, _frameTimer, _lyricTimer, _clockTimer, _morphTimer, _hudTimer, _offsetToastTimer, _noticeTimer })
+                     _hideTimer, _leaveTimer, _gamePeekTimer, _frameTimer, _lyricTimer, _clockTimer, _morphTimer, _hudTimer, _offsetToastTimer, _noticeTimer, _moduleTimer, _alertTimer })
             timer.Stop();
         LyricFlow.SetLive(false);
         StopRipples();
@@ -287,6 +289,8 @@ public sealed partial class IslandWindow : Window
             ApplyLyricSettings();
         else if (Any(SettingsArea.LyricPaint | SettingsArea.Material))
             ApplyLyricForeground();
+        if (Any(SettingsArea.Modules))
+            ApplyModuleSettings();
         if (Any(SettingsArea.Motion))
             OnMotionChanged();
         if (Any(geometry))
@@ -450,6 +454,7 @@ public sealed partial class IslandWindow : Window
         ExpandedLayer.RowDefinitions[0].Height = new GridLength(top ? CardHeight : LyricsHeight);
         ExpandedLayer.RowDefinitions[1].Height = new GridLength(top ? LyricsHeight : CardHeight);
         Grid.SetRow(NowPlayingCard, top ? 0 : 1);
+        Grid.SetRow(ModuleHost, top ? 0 : 1);
         Grid.SetRow(LyricsView, top ? 1 : 0);
         Grid.SetRow(LyricFlow, top ? 1 : 0);
         Grid.SetRow(LyricQuickBar, top ? 1 : 0);
@@ -579,7 +584,7 @@ public sealed partial class IslandWindow : Window
 
     private bool ShouldShow =>
         _settings.Current.IsIslandVisible && !_exclusiveOnOurDisplay && !HiddenByGame &&
-        (_media.Track is not null || _media.IsWorkerFaulted || !_settings.Current.HideWhenIdle);
+        (_media.Track is not null || _media.IsWorkerFaulted || _pillModule is not null || _alerting || !_settings.Current.HideWhenIdle);
 
     private void UpdateVisibility()
     {
@@ -627,6 +632,7 @@ public sealed partial class IslandWindow : Window
             _hideTimer.Start();
         }
 
+        ScheduleModules();
         UpdateVisualizer();
     }
 

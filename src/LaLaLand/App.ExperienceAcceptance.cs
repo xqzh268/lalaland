@@ -87,6 +87,10 @@ public partial class App
                 [nameof(AppSettings.HideWhenIdle)] = true, [nameof(AppSettings.TopmostGuard)] = false,
                 [nameof(AppSettings.YieldToExclusiveFullscreen)] = false, [nameof(AppSettings.GamePresentation)] = GamePresentation.Optimized,
                 [nameof(AppSettings.ClickThroughLocked)] = true,
+                [nameof(AppSettings.QuotaEnabled)] = true, [nameof(AppSettings.QuotaRefreshMinutes)] = 30, [nameof(AppSettings.QuotaRingAccount)] = "none",
+                [nameof(AppSettings.TimerEnabled)] = true, [nameof(AppSettings.ShowIdleClock)] = true,
+                [nameof(AppSettings.PomodoroFocusMinutes)] = 50, [nameof(AppSettings.PomodoroShortBreakMinutes)] = 9,
+                [nameof(AppSettings.PomodoroLongBreakMinutes)] = 30, [nameof(AppSettings.PomodoroRounds)] = 2,
                 [nameof(AppSettings.LyricsEnabled)] = false, // last: it replaces the fixture's lyrics
             };
             const SettingsArea elsewhere = SettingsArea.LyricSources | SettingsArea.PlayerSource | SettingsArea.Hotkeys | SettingsArea.OnDemand;
@@ -107,13 +111,20 @@ public partial class App
             var differences = new List<string>();
             foreach (var state in new[] { IslandState.Collapsed, IslandState.Full })
             {
+                Call("SetPinned", state == IslandState.Full);
+                Call("GoTo", state);
+                await Task.Delay(650);
+                await Compare($"{state}: transparent", s => s.Material = IslandMaterial.Transparent);
+                await Compare($"{state}: transparent restored", s => s.CopyFrom(before));
                 foreach (var (name, value) in samples)
                 {
                     if (name == nameof(AppSettings.LyricsEnabled) && state == IslandState.Collapsed) continue;
                     companions.GetValueOrDefault(name)?.Invoke(Settings.Current);
                     Settings.Update(_ => { });
                     Call("SetPinned", state == IslandState.Full);
+                    bool moves = Field<IslandState>(island, "_state") != state;
                     Call("GoTo", state);
+                    if (moves) await Task.Delay(650); // the hit region settles after the animation
                     await Compare($"{state}: {name} changed", s => typeof(AppSettings).GetProperty(name)!.SetValue(s, value));
                     if (name != nameof(AppSettings.LyricsEnabled))
                         await Compare($"{state}: {name} restored", s => s.CopyFrom(before));
@@ -217,7 +228,7 @@ public partial class App
             window = new SettingsWindow(Settings, Hotkeys, Lyrics);
             window.Activate();
             var settingsNames = new List<(string Type, string Name)>();
-            for (int page = 0; page <= 6; page++)
+            for (int page = 0; page <= 8; page++)
             {
                 window.ShowPage(page);
                 await Task.Delay(150);
