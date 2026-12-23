@@ -598,7 +598,7 @@ public sealed class LyricFlowPanel : Grid
         double minScroll = -anchor + lineHeight;
         double maxScroll = Math.Max(minScroll, _documentHeight - anchor);
         double target = _manualBrowse ? Math.Clamp(baseTarget + _manualScrollOffset, minScroll, maxScroll) : baseTarget;
-        if (snap || !_scrollInitialized)
+        if (snap || !_scrollInitialized || Anim.Reduced)
         {
             _scroll = target;
             _scrollFrom = _scrollTo = target;

@@ -76,7 +76,7 @@ public sealed partial class IslandWindow
             busy |= LyricFlow.TickSweep(now);
 
         // Spinning record
-        if (_vinylOn)
+        if (_vinylOn && !Anim.Reduced)
         {
             _spinAngle = (_spinAngle + SpinDegreesPerSecond * Math.Min(dt, 0.1)) % 360;
             Anim.Visual(_discSpinner).RotationAngleInDegrees = (float)_spinAngle;

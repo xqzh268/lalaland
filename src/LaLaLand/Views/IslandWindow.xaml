@@ -119,13 +119,13 @@
                         VerticalAlignment="Center"
                         Orientation="Horizontal"
                         Visibility="Collapsed">
-                        <Button x:Name="MiniPrevButton" Width="30" Height="30" Click="OnPreviousClick" Style="{StaticResource IslandIconButtonStyle}">
+                        <Button x:Name="MiniPrevButton" AutomationProperties.Name="上一首" Width="30" Height="30" Click="OnPreviousClick" Style="{StaticResource IslandIconButtonStyle}">
                             <FontIcon FontFamily="{StaticResource IconFont}" FontSize="12" Glyph="&#xE892;" />
                         </Button>
-                        <Button x:Name="MiniPlayButton" Width="30" Height="30" Click="OnPlayPauseClick" Style="{StaticResource IslandIconButtonStyle}">
+                        <Button x:Name="MiniPlayButton" AutomationProperties.Name="播放" Width="30" Height="30" Click="OnPlayPauseClick" Style="{StaticResource IslandIconButtonStyle}">
                             <FontIcon x:Name="MiniPlayGlyph" FontFamily="{StaticResource IconFont}" FontSize="14" Glyph="&#xE768;" />
                         </Button>
-                        <Button x:Name="MiniNextButton" Width="30" Height="30" Click="OnNextClick" Style="{StaticResource IslandIconButtonStyle}">
+                        <Button x:Name="MiniNextButton" AutomationProperties.Name="下一首" Width="30" Height="30" Click="OnNextClick" Style="{StaticResource IslandIconButtonStyle}">
                             <FontIcon FontFamily="{StaticResource IconFont}" FontSize="12" Glyph="&#xE893;" />
                         </Button>
                     </StackPanel>
@@ -198,6 +198,7 @@
                             <StackPanel Grid.Column="2" VerticalAlignment="Top" Orientation="Horizontal">
                                 <Button
                                     x:Name="PinButton"
+                                    AutomationProperties.Name="置顶面板"
                                     Click="OnPinClick"
                                     Style="{StaticResource IslandIconButtonStyle}"
                                     ToolTipService.ToolTip="置顶面板：移开鼠标也不收起">
@@ -205,6 +206,7 @@
                                 </Button>
                                 <Button
                                     x:Name="FavoriteButton"
+                                    AutomationProperties.Name="收藏"
                                     Click="OnFavoriteClick"
                                     Style="{StaticResource IslandIconButtonStyle}"
                                     ToolTipService.ToolTip="红心收藏">
@@ -220,7 +222,7 @@
                                 <ColumnDefinition Width="40" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="ElapsedText" VerticalAlignment="Center" FontSize="11" Opacity="0.55" Text="0:00" />
-                            <controls:ScrubBar x:Name="ProgressBar" Grid.Column="1" />
+                            <controls:ScrubBar x:Name="ProgressBar" AutomationProperties.Name="播放进度" Grid.Column="1" />
                             <TextBlock
                                 x:Name="RemainingText"
                                 Grid.Column="2"
@@ -234,6 +236,7 @@
                         <Grid Grid.Row="2">
                             <Button
                                 x:Name="LyricsButton"
+                                AutomationProperties.Name="展开或收起歌词"
                                 HorizontalAlignment="Left"
                                 Click="OnLyricsClick"
                                 Style="{StaticResource IslandIconButtonStyle}"
@@ -241,24 +244,25 @@
                                 <FontIcon FontFamily="{StaticResource IconFont}" FontSize="15" Glyph="&#xE8FD;" />
                             </Button>
                             <StackPanel x:Name="TransportPanel" HorizontalAlignment="Center" Orientation="Horizontal" Spacing="14">
-                                <Button x:Name="ShuffleButton" Width="32" Height="32" CornerRadius="16" Click="OnShuffleClick" Style="{StaticResource IslandIconButtonStyle}" Visibility="Collapsed" ToolTipService.ToolTip="随机播放">
+                                <Button x:Name="ShuffleButton" AutomationProperties.Name="随机播放" Width="32" Height="32" CornerRadius="16" Click="OnShuffleClick" Style="{StaticResource IslandIconButtonStyle}" Visibility="Collapsed" ToolTipService.ToolTip="随机播放">
                                     <FontIcon x:Name="ShuffleGlyph" FontFamily="{StaticResource IconFont}" FontSize="13" Glyph="&#xE8B1;" />
                                 </Button>
-                                <Button x:Name="PrevButton" Width="42" Height="42" CornerRadius="21" Click="OnPreviousClick" Style="{StaticResource IslandIconButtonStyle}">
+                                <Button x:Name="PrevButton" AutomationProperties.Name="上一首" Width="42" Height="42" CornerRadius="21" Click="OnPreviousClick" Style="{StaticResource IslandIconButtonStyle}">
                                     <FontIcon FontFamily="{StaticResource IconFont}" FontSize="18" Glyph="&#xE892;" />
                                 </Button>
-                                <Button x:Name="PlayButton" Width="48" Height="48" CornerRadius="24" Click="OnPlayPauseClick" Style="{StaticResource IslandIconButtonStyle}">
+                                <Button x:Name="PlayButton" AutomationProperties.Name="播放" Width="48" Height="48" CornerRadius="24" Click="OnPlayPauseClick" Style="{StaticResource IslandIconButtonStyle}">
                                     <FontIcon x:Name="PlayGlyph" FontFamily="{StaticResource IconFont}" FontSize="24" Glyph="&#xE768;" />
                                 </Button>
-                                <Button x:Name="NextButton" Width="42" Height="42" CornerRadius="21" Click="OnNextClick" Style="{StaticResource IslandIconButtonStyle}">
+                                <Button x:Name="NextButton" AutomationProperties.Name="下一首" Width="42" Height="42" CornerRadius="21" Click="OnNextClick" Style="{StaticResource IslandIconButtonStyle}">
                                     <FontIcon FontFamily="{StaticResource IconFont}" FontSize="18" Glyph="&#xE893;" />
                                 </Button>
-                                <Button x:Name="RepeatButton" Width="32" Height="32" CornerRadius="16" Click="OnRepeatClick" Style="{StaticResource IslandIconButtonStyle}" Visibility="Collapsed" ToolTipService.ToolTip="循环模式">
+                                <Button x:Name="RepeatButton" AutomationProperties.Name="循环模式" Width="32" Height="32" CornerRadius="16" Click="OnRepeatClick" Style="{StaticResource IslandIconButtonStyle}" Visibility="Collapsed" ToolTipService.ToolTip="循环模式">
                                     <FontIcon x:Name="RepeatGlyph" FontFamily="{StaticResource IconFont}" FontSize="13" Glyph="&#xE8EE;" />
                                 </Button>
                             </StackPanel>
                             <Button
                                 x:Name="OpenPlayerButton"
+                                AutomationProperties.Name="打开播放器"
                                 HorizontalAlignment="Right"
                                 Click="OnOpenPlayerClick"
                                 Style="{StaticResource IslandIconButtonStyle}"
@@ -276,6 +280,7 @@
                             </Grid.ColumnDefinitions>
                             <Button
                                 x:Name="MuteButton"
+                                AutomationProperties.Name="静音"
                                 Width="30"
                                 Height="30"
                                 Click="OnMuteClick"
@@ -283,7 +288,7 @@
                                 ToolTipService.ToolTip="静音">
                                 <FontIcon x:Name="VolumeGlyph" FontFamily="{StaticResource IconFont}" FontSize="13" Glyph="&#xE995;" />
                             </Button>
-                            <controls:ScrubBar x:Name="VolumeBar" Grid.Column="1" />
+                            <controls:ScrubBar x:Name="VolumeBar" AutomationProperties.Name="播放器音量" Grid.Column="1" />
                             <TextBlock
                                 x:Name="VolumeText"
                                 Grid.Column="2"
@@ -311,6 +316,7 @@
                         <StackPanel Orientation="Horizontal" Spacing="2">
                             <Button
                                 x:Name="LyricDelayButton"
+                                AutomationProperties.Name="歌词延后 200 毫秒"
                                 Width="Auto"
                                 Height="24"
                                 MinWidth="40"
@@ -329,6 +335,7 @@
                                 Visibility="Collapsed" />
                             <Button
                                 x:Name="LyricAdvanceButton"
+                                AutomationProperties.Name="歌词提前 200 毫秒"
                                 Width="Auto"
                                 Height="24"
                                 MinWidth="40"

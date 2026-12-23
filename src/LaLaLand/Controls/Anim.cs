@@ -11,6 +11,12 @@ namespace LaLaLand.Controls;
 /// </summary>
 internal static class Anim
 {
+    /// <summary>
+    /// The user prefers less movement: scaling and sliding jump to the end, only short fades remain. Kept up to date
+    /// by <see cref="App"/>.
+    /// </summary>
+    public static bool Reduced { get; set; }
+
     private static CompositionEasingFunction? s_easeOut;
     private static CompositionEasingFunction? s_easeInOut;
     private static CompositionEasingFunction? s_linear;
@@ -41,8 +47,8 @@ internal static class Anim
         var c = v.Compositor;
         var a = c.CreateScalarKeyFrameAnimation();
         a.InsertKeyFrame(1f, to, easing ?? EaseOut(c));
-        a.Duration = TimeSpan.FromMilliseconds(durationMs);
-        a.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+        a.Duration = TimeSpan.FromMilliseconds(Reduced ? Math.Min(durationMs, 150) : durationMs);
+        a.DelayTime = TimeSpan.FromMilliseconds(Reduced ? 0 : delayMs);
         a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
         v.StartAnimation("Opacity", a);
     }
@@ -50,6 +56,12 @@ internal static class Anim
     public static void Scale(UIElement element, Vector3 to, double durationMs, double delayMs = 0, CompositionEasingFunction? easing = null, Vector3? from = null)
     {
         var v = Visual(element);
+        if (Reduced)
+        {
+            v.StopAnimation("Scale");
+            v.Scale = to;
+            return;
+        }
         var c = v.Compositor;
         var a = c.CreateVector3KeyFrameAnimation();
         if (from is { } f)
@@ -65,6 +77,11 @@ internal static class Anim
 
     public static void Translate(UIElement element, Vector3 to, double durationMs, double delayMs = 0, CompositionEasingFunction? easing = null, Vector3? from = null)
     {
+        if (Reduced)
+        {
+            SetTranslation(element, to);
+            return;
+        }
         var v = Visual(element);
         var c = v.Compositor;
         var a = c.CreateVector3KeyFrameAnimation();

@@ -11,6 +11,7 @@
     <Compile Include="../../src/LaLaLand/Models/HotkeyFormatter.cs" Link="HotkeyFormatter.cs" />
     <Compile Include="../../src/LaLaLand/Models/LyricCalibration.cs" Link="LyricCalibration.cs" />
     <Compile Include="../../src/LaLaLand/Models/PlayerKey.cs" Link="PlayerKey.cs" />
+    <Compile Include="../../src/LaLaLand/Models/SettingsArea.cs" Link="SettingsArea.cs" />
     <Compile Include="../../src/LaLaLand/Models/TrackInfo.cs" Link="TrackInfo.cs" />
     <Compile Include="../../src/LaLaLand/Services/PlayerVolumeController.cs" Link="PlayerVolumeController.cs" />
     <Compile Include="../../src/LaLaLand/Services/SettingsStore.cs" Link="SettingsStore.cs" />

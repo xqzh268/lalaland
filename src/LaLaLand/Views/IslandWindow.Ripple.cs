@@ -53,7 +53,7 @@ public sealed partial class IslandWindow
 
     private void AddRipple(float strength)
     {
-        if (!_settings.Current.DropletEffect || LightweightMode || !_isShown)
+        if (!_settings.Current.DropletEffect || !AmbientMotion || !_isShown)
             return;
         bool collapsed = _state == IslandState.Collapsed;
         double now = _rippleClock.Elapsed.TotalSeconds;
@@ -88,7 +88,7 @@ public sealed partial class IslandWindow
     {
         double now = _rippleClock.Elapsed.TotalSeconds;
         _ripples.RemoveAll(r => now - r.Born > RippleLife);
-        if (_ripples.Count == 0 || !_settings.Current.DropletEffect || LightweightMode || !_isShown)
+        if (_ripples.Count == 0 || !_settings.Current.DropletEffect || !AmbientMotion || !_isShown)
         {
             StopRipples();
             return;

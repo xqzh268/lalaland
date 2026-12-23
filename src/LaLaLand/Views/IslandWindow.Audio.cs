@@ -37,7 +37,7 @@ public sealed partial class IslandWindow
     {
         if (_allowClose)
             return;
-        bool want = _media.IsPlaying && _isShown && !LightweightMode &&
+        bool want = _media.IsPlaying && _isShown && AmbientMotion &&
                     (VisualizerWantsAudio || DropletWantsAudio);
         if (!want)
         {
@@ -64,7 +64,7 @@ public sealed partial class IslandWindow
         {
             _audioStarting = false;
         }
-        if (_allowClose || !_media.IsPlaying || !_isShown || LightweightMode)
+        if (_allowClose || !_media.IsPlaying || !_isShown || !AmbientMotion)
             return;
         _audioAppId = app;
         _analyzer.Start(pids.Length > 0 ? pids[0] : 0);

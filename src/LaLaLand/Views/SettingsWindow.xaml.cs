@@ -6,6 +6,7 @@ using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -56,6 +57,7 @@ public sealed partial class SettingsWindow : Window
         BuildSolidColorPresets();
         BuildHotkeyRows();
         Load();
+        NameControls(Nav.Content as UIElement, null);
         InitUpdates();
         InitLyricAppearance();
         InitLyricsManagement();
@@ -120,6 +122,7 @@ public sealed partial class SettingsWindow : Window
         ScaleSlider.Value = Math.Round(s.Scale * 100);
         VisualizerToggle.IsOn = s.ShowVisualizer;
         DropletToggle.IsOn = s.DropletEffect;
+        MotionBox.SelectedIndex = (int)s.Motion;
         FlowToggle.IsOn = s.LyricFlowAroundCover;
         SweepToggle.IsOn = s.WordSweep;
 
@@ -165,7 +168,7 @@ public sealed partial class SettingsWindow : Window
         UpdateDependentStates();
     }
 
-    private void OnExternalSettingsChanged()
+    private void OnExternalSettingsChanged(SettingsArea areas)
     {
         if (_updatingSettings || _lyricsClosed)
             return;
@@ -221,6 +224,7 @@ public sealed partial class SettingsWindow : Window
             DimSlider.Value = Math.Round(s.BackdropDim * 100);
             VisualizerToggle.IsOn = s.ShowVisualizer;
             DropletToggle.IsOn = s.DropletEffect;
+            MotionBox.SelectedIndex = (int)s.Motion;
             FlowToggle.IsOn = s.LyricFlowAroundCover;
             SweepToggle.IsOn = s.WordSweep;
 
@@ -374,6 +378,7 @@ public sealed partial class SettingsWindow : Window
                 },
             };
             ToolTipService.SetToolTip(button, name);
+            AutomationProperties.SetName(button, name);
             button.Click += (_, _) => SolidColorPicker.Color = color;
             SolidColorPresets.Children.Add(button);
         }
@@ -436,6 +441,12 @@ public sealed partial class SettingsWindow : Window
         UIElement[] pages = [Page0, Page1, Page2, Page3, Page4, Page5, Page6];
         for (int n = 0; n < pages.Length; n++)
             pages[n].Visibility = tag == n.ToString() ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnMotionPreferenceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loading && MotionBox.SelectedIndex >= 0)
+            MutateSettings(s => s.Motion = (MotionPreference)MotionBox.SelectedIndex);
     }
 
     private void OnGamePresentationChanged(object sender, SelectionChangedEventArgs e)
@@ -673,6 +684,7 @@ public sealed partial class SettingsWindow : Window
                 VerticalAlignment = VerticalAlignment.Center,
             };
             ToolTipService.SetToolTip(clear, "清除");
+            AutomationProperties.SetName(clear, $"清除快捷键：{HotkeyFormatter.ActionName(action)}");
             clear.Click += (_, _) => MutateSettings(s => s.Hotkeys[action] = null);
             Grid.SetColumn(clear, 2);
             grid.Children.Add(clear);
@@ -680,8 +692,39 @@ public sealed partial class SettingsWindow : Window
             HotkeyList.Children.Add(new Border { Style = (Style)((FrameworkElement)Content).Resources["CardStyle"], Child = grid });
             _hotkeyRows[action] = (button, warning);
         }
-        _settings.Changed += UpdateHotkeyRows;
-        Closed += (_, _) => _settings.Changed -= UpdateHotkeyRows;
+        _settings.Changed += OnHotkeySettingsChanged;
+        Closed += (_, _) => _settings.Changed -= OnHotkeySettingsChanged;
+    }
+
+    private void OnHotkeySettingsChanged(SettingsArea areas)
+    {
+        if (areas.HasFlag(SettingsArea.Hotkeys))
+            UpdateHotkeyRows();
+    }
+
+    /// <summary>Gives every switch, slider and box the title of its row, which screen readers otherwise cannot relate to it.</summary>
+    private void NameControls(UIElement? element, string? title)
+    {
+        switch (element)
+        {
+            case ScrollViewer { Content: UIElement content }:
+                NameControls(content, title);
+                break;
+            case Border { Child: { } child }:
+                NameControls(child, title);
+                break;
+            case Panel panel:
+                var rowTitle = (Style)((FrameworkElement)Content).Resources["RowTitleStyle"];
+                title = panel.Children.Concat(panel.Children.OfType<StackPanel>().SelectMany(p => p.Children))
+                    .OfType<TextBlock>().FirstOrDefault(t => t.Style == rowTitle)?.Text ?? title;
+                foreach (var item in panel.Children)
+                    NameControls(item, title);
+                break;
+            case ToggleSwitch or Slider or ComboBox or TextBox or NumberBox when title is not null &&
+                    string.IsNullOrEmpty(AutomationProperties.GetName(element)):
+                AutomationProperties.SetName(element, element is NumberBox { Header: string header } ? $"{title}：{header}" : title);
+                break;
+        }
     }
 
     private void UpdateHotkeyRows()
@@ -690,7 +733,9 @@ public sealed partial class SettingsWindow : Window
         {
             if (_recording != action)
                 button.Content = HotkeyFormatter.Format(_settings.Current.Hotkeys.GetValueOrDefault(action));
-            warning.Visibility = _hotkeys.Conflicts.Contains(action) ? Visibility.Visible : Visibility.Collapsed;
+            bool conflict = _hotkeys.Conflicts.Contains(action);
+            warning.Visibility = conflict ? Visibility.Visible : Visibility.Collapsed;
+            AutomationProperties.SetName(button, $"{HotkeyFormatter.ActionName(action)}：{button.Content}" + (conflict ? "，" + warning.Text : ""));
         }
     }
 
@@ -699,7 +744,9 @@ public sealed partial class SettingsWindow : Window
         StopRecording();
         _recording = action;
         _hotkeys.Suspend(); // otherwise the current combination would fire instead of being captured
-        _hotkeyRows[action].Button.Content = "请按下组合键…";
+        var button = _hotkeyRows[action].Button;
+        button.Content = "请按下组合键…";
+        AutomationProperties.SetName(button, $"{HotkeyFormatter.ActionName(action)}：请按下组合键");
     }
 
     private void StopRecording()

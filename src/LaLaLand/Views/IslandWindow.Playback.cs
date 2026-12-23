@@ -7,6 +7,8 @@ using LaLaLand.Services;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -59,6 +61,9 @@ public sealed partial class IslandWindow
         _clockTimer.Tick += (_, _) => UpdateClock();
         _offsetToastTimer = CreateTimer(HideOffsetToast);
         _offsetToastTimer.Interval = TimeSpan.FromMilliseconds(1600);
+
+        _noticeTimer = CreateTimer(ClearNotice);
+        _noticeTimer.Interval = TimeSpan.FromSeconds(4);
 
         ProgressBar.FillBrush = _accentBrush;
         ProgressBar.Scrubbing += OnProgressScrubbing;
@@ -399,6 +404,7 @@ public sealed partial class IslandWindow
             if (!s.LyricsEnabled && _state == IslandState.Full)
                 GoTo(IslandState.Expanded);
             LoadLyrics(_media.Track);
+            UpdateTicker(animate: true); // the pill must not keep the last line
         }
         else if (s.ShowTranslation != _lastShowTranslation || s.ShowRomaji != _lastShowRomaji)
         {
@@ -480,6 +486,8 @@ public sealed partial class IslandWindow
         if (_allowClose)
             return;
         PlayGlyph.Glyph = MiniPlayGlyph.Glyph = _media.IsPlaying ? PauseGlyphChar : PlayGlyphChar;
+        foreach (var button in new[] { PlayButton, MiniPlayButton })
+            AutomationProperties.SetName(button, _media.IsPlaying ? "暂停" : "播放");
         ProgressBar.IsHitTestVisible = _media.CanSeek;
         ProgressBar.Opacity = _media.CanSeek ? 1 : 0.45;
         ToolTipService.SetToolTip(ProgressBar, _media.CanSeek ? "拖动或点击跳转播放进度" : "当前播放器不支持进度跳转");
@@ -513,7 +521,7 @@ public sealed partial class IslandWindow
         {
             ShuffleGlyph.Foreground = _media.IsShuffle ? _accentBrush : neutral;
             ShuffleGlyph.Opacity = _media.IsShuffle ? 1 : 0.55;
-            ToolTipService.SetToolTip(ShuffleButton, _media.IsShuffle ? "关闭随机播放" : "开启随机播放");
+            Describe(ShuffleButton, _media.IsShuffle ? "关闭随机播放" : "开启随机播放");
         }
         if (showRepeat)
         {
@@ -521,13 +529,20 @@ public sealed partial class IslandWindow
             bool active = _media.RepeatMode != 0;
             RepeatGlyph.Foreground = active ? _accentBrush : neutral;
             RepeatGlyph.Opacity = active ? 1 : 0.55;
-            ToolTipService.SetToolTip(RepeatButton, _media.RepeatMode switch
+            Describe(RepeatButton, _media.RepeatMode switch
             {
                 1 => "单曲循环（点击关闭）",
                 2 => "列表循环（点击切单曲循环）",
                 _ => "循环关闭（点击开启列表循环）",
             });
         }
+    }
+
+    /// <summary>Same text for the tooltip and for screen readers, for buttons whose meaning changes.</summary>
+    private static void Describe(Button button, string text)
+    {
+        ToolTipService.SetToolTip(button, text);
+        AutomationProperties.SetName(button, text);
     }
 
     private void OnTimelineChanged()
@@ -748,6 +763,7 @@ public sealed partial class IslandWindow
             VolumeBar.SetValue(shown);
         VolumeGlyph.Glyph = HudGlyph.Glyph = glyph;
         VolumeText.Text = HudText.Text = percent;
+        Describe(MuteButton, s.Muted ? "取消静音" : "静音");
         ToolTipService.SetToolTip(VolumeBar, "播放器音量乘数（最终音量 = 播放器内部音量 × 此值），不影响系统音量");
 
         var fill = Anim.Visual(HudFill);
@@ -992,8 +1008,8 @@ public sealed partial class IslandWindow
         if (index != _lyricIndex)
         {
             _lyricIndex = index;
-            if (_lyrics.IsSynced)
-                LyricFlow.SetActive(index, LyricClock, _media.IsPlaying);
+            LyricFlow.SetActive(index, LyricClock, _media.IsPlaying);
+            LyricFlow.SyncSweep(LyricClock, _media.IsPlaying); // a changed offset can stay on the same line
             EnsureFrames();
             UpdateTicker(animate: true);
         }
@@ -1016,6 +1032,8 @@ public sealed partial class IslandWindow
 
     private string TickerTextFor()
     {
+        if (_notice is { } notice)
+            return notice;
         if (_media.IsWorkerFaulted)
             return "媒体监听已断开（右键托盘重连）";
         var track = _media.Track;
@@ -1033,7 +1051,7 @@ public sealed partial class IslandWindow
     private string? TickerSecondaryFor()
     {
         var s = _settings.Current;
-        if (!s.CollapsedShowTranslation || _media.IsWorkerFaulted || _media.Track is null || Style == CollapsedStyle.CoverAndControls)
+        if (_notice is not null || !s.CollapsedShowTranslation || _media.IsWorkerFaulted || _media.Track is null || Style == CollapsedStyle.CoverAndControls)
             return null;
         if (!_lyrics.IsSynced || _lyricIndex < 0 || _lyricIndex >= _lyrics.Lines.Count)
             return null;
@@ -1138,6 +1156,8 @@ public sealed partial class IslandWindow
         _tickerLyricIndex = _lyrics.IsSynced && _lyricIndex >= 0 && Style != CollapsedStyle.CoverAndControls &&
                             text == LineDisplayText(_lyricIndex) ? _lyricIndex : -1;
         _currentTicker = incoming;
+        AutomationProperties.SetAccessibilityView(incoming, AccessibilityView.Content);
+        AutomationProperties.SetAccessibilityView(outgoing, AccessibilityView.Raw);
         ApplyTickerSweep();
         _morphTimer.Stop();
         _pendingMorph = null;
@@ -1160,6 +1180,8 @@ public sealed partial class IslandWindow
 
     private string SourceLabel()
     {
+        if (_notice is { } notice)
+            return notice;
         var app = _media.SourceAppId ?? "";
         string player = MediaService.FriendlyAppName(app);
         if (string.IsNullOrEmpty(app))
@@ -1169,6 +1191,38 @@ public sealed partial class IslandWindow
             return player + switcher;
         string timing = _lyrics.HasWordTiming ? "逐字同步" : _lyrics.IsSynced ? "逐行同步" : "无时间轴";
         return $"{player}{switcher} · {_lyrics.Source}（{timing}）";
+    }
+
+    // ---------------------------------------------------------------- notices
+
+    private string? _notice;
+    private DispatcherQueueTimer _noticeTimer = null!;
+
+    /// <summary>Shows a short message in place of the lyric (collapsed) or the source line (expanded) for a few seconds.</summary>
+    private void ShowNotice(string text)
+    {
+        if (_allowClose || !_isShown)
+        {
+            NoticeFallback?.Invoke(text);
+            return;
+        }
+        HideVolumeHud(); // it would cover the message
+        _notice = text;
+        SourceText.Text = SourceLabel();
+        SourceText.Opacity = 0.95;
+        UpdateTicker(animate: true, force: true);
+        FrameworkElementAutomationPeer.CreatePeerForElement(SourceText)?.RaiseNotificationEvent(
+            AutomationNotificationKind.ActionAborted, AutomationNotificationProcessing.ImportantMostRecent, text, "LaLaLand.Notice");
+        _noticeTimer.Stop();
+        _noticeTimer.Start();
+    }
+
+    private void ClearNotice()
+    {
+        _notice = null;
+        SourceText.Text = SourceLabel();
+        SourceText.Opacity = 0.4;
+        UpdateTicker(animate: true, force: true);
     }
 
     // ---------------------------------------------------------------- favourite
@@ -1187,17 +1241,25 @@ public sealed partial class IslandWindow
 
     public async Task ToggleFavoriteAsync()
     {
-        if (_media.Track is not { } current || !FavoriteService.Supports(current.SourceAppId))
+        if (_media.Track is not { } current)
             return;
+        if (!FavoriteService.Supports(current.SourceAppId))
+        {
+            ShowNotice(FavoriteService.UnsupportedMessage);
+            return;
+        }
 
         var result = await App.Favorites.ToggleAsync(current.SourceAppId);
+        if (result == AppleMusicAutomation.ToggleResult.Failed)
+        {
+            Log.Info("Favourite button not found in " + current.SourceAppId);
+            ShowNotice(FavoriteService.FailedMessage(current.SourceAppId));
+            return;
+        }
         if (_allowClose)
             return;
         switch (result)
         {
-            case AppleMusicAutomation.ToggleResult.Failed:
-                Log.Info("Favourite button not found in " + SourceLabel());
-                return;
             case AppleMusicAutomation.ToggleResult.NowFavorite:
                 _isFavorite = true;
                 break;
@@ -1218,8 +1280,9 @@ public sealed partial class IslandWindow
         bool fav = _isFavorite == true;
         bool light = IsLightContent;
         FavoriteGlyph.Glyph = fav ? HeartFilled : HeartOutline;
+        AutomationProperties.SetName(FavoriteButton, fav ? "取消收藏" : "收藏");
         FavoriteGlyph.Foreground = new SolidColorBrush(fav ? FavoriteColor : light ? Color.FromArgb(255, 24, 24, 28) : Microsoft.UI.Colors.White);
-        if (pop)
+        if (pop && !Anim.Reduced)
         {
             var v = Anim.Visual(FavoriteGlyph);
             v.CenterPoint = new Vector3((float)FavoriteGlyph.ActualWidth / 2, (float)FavoriteGlyph.ActualHeight / 2, 0);

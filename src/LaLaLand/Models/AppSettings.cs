@@ -86,6 +86,15 @@ public enum LyricColorMode { Album, Custom }
 
 public enum IslandTheme { Dark, Light }
 
+public enum MotionPreference
+{
+    /// <summary>Follow Windows: Settings → Accessibility → Visual effects → Animation effects.</summary>
+    System,
+    Full,
+    /// <summary>No morphing, sliding, spinning or beat-driven movement; short fades remain.</summary>
+    Reduced,
+}
+
 public sealed record HotkeyBinding(uint Modifiers, uint Key)
 {
     public override string ToString() => HotkeyFormatter.Format(this);
@@ -114,6 +123,7 @@ public sealed class AppSettings
     public bool ShowVisualizer { get; set; } = true;
     /// <summary>Island edges quiver like a water droplet on a drumhead, kicked by the beat.</summary>
     public bool DropletEffect { get; set; } = true;
+    public MotionPreference Motion { get; set; } = MotionPreference.System;
     /// <summary>Full lyrics view: lyrics flow around the cover, which pulses with the beat.</summary>
     public bool LyricFlowAroundCover { get; set; } = true;
     /// <summary>Word-by-word highlight sweep on the current line.</summary>
@@ -165,6 +175,8 @@ public sealed class AppSettings
 
     /// <summary>Check GitHub Releases for a newer version in the background (installed copies only).</summary>
     public bool AutoCheckUpdates { get; set; } = true;
+    /// <summary>The newest version already announced with a notification, so each one is announced once.</summary>
+    public string NotifiedUpdateVersion { get; set; } = "";
 
     // Source
     public PlayerSource Source { get; set; } = PlayerSource.PreferAppleMusic;
@@ -206,6 +218,7 @@ public sealed class AppSettings
         BackdropDim = source.BackdropDim;
         ShowVisualizer = source.ShowVisualizer;
         DropletEffect = source.DropletEffect;
+        Motion = source.Motion;
         LyricFlowAroundCover = source.LyricFlowAroundCover;
         WordSweep = source.WordSweep;
         Scale = source.Scale;
@@ -234,6 +247,7 @@ public sealed class AppSettings
         GamePresentation = source.GamePresentation;
         IsIslandVisible = source.IsIslandVisible;
         AutoCheckUpdates = source.AutoCheckUpdates;
+        NotifiedUpdateVersion = source.NotifiedUpdateVersion;
         Source = source.Source;
         PlayerVolumes = new(source.PlayerVolumes, StringComparer.OrdinalIgnoreCase);
         VolumeStep = source.VolumeStep;
